@@ -1,0 +1,20 @@
+{
+  "sets": [
+    {
+      "id": "MO-RMV",
+      "name": "MO-ŘMV",
+      "enabled": true,
+      "sources": [
+        "20 Areas/01 Studium/03 Maturitní výstupy/03 Řízení motorových vozidel/00 Okruhy/C/"
+      ],
+      "outputFile": "20 Areas/01 Studium/03 Maturitní výstupy/03 Řízení motorových vozidel/00 Okruhy/C/Teorie.md",
+      "yamlMerge": "all",
+      "heading": "auto",
+      "separator": "hr",
+      "includeSubfolders": true,
+      "fileOrder": [],
+      "excludePatterns": []
+    }
+  ],
+  "mergeSettings": {}
+}

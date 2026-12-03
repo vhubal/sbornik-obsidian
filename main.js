@@ -868,7 +868,21 @@ module.exports = class SbornikPlugin extends Plugin {
 
   // ---- nastavení ---------------------------------------------------------
   async loadSettings() {
-    const data = (await this.loadData()) || {};
+    let data = await this.loadData();
+    if (!data) {
+      // data.json chybí – zkus načíst ze šablony v adresáři pluginu
+      try {
+        const basePath = this.app.vault.adapter.getBasePath();
+        const templatePath = basePath + "/.obsidian/plugins/sbornik/data.json.template";
+        const content = await this.app.vault.adapter.read(templatePath);
+        data = JSON.parse(content);
+        // zkopírovat do data.json, aby se nastavení zachránilo i po restartu
+        const dataPath = basePath + "/.obsidian/plugins/sbornik/data.json";
+        await this.app.vault.adapter.write(dataPath, content);
+      } catch (e) {
+        data = {};
+      }
+    }
     this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
     this.settings.sets = (data.sets || []).map((s) => newSet(s));
     // zajistit .md koncovku u výstupu
