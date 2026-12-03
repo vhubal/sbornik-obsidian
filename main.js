@@ -868,41 +868,47 @@ module.exports = class SbornikPlugin extends Plugin {
 
   // ---- nastavení ---------------------------------------------------------
   async loadSettings() {
-    let data = await this.loadData();
-    const basePath = this.app.vault.adapter.getBasePath();
-    const dataPath = normalizePath(basePath + "/.obsidian/plugins/sbornik/data.json");
-    // Záloha je mimo plugin složku (v .obsidian/), aby přežila reinstalaci pluginu přes BRAT.
-    const bakPath = normalizePath(basePath + "/.obsidian/sbornik-settings-backup.json");
+    try {
+      let data = await this.loadData();
+      const basePath = this.app.vault.adapter.getBasePath();
+      const dataPath = normalizePath(basePath + "/.obsidian/plugins/sbornik/data.json");
+      // Záloha je mimo plugin složku (v .obsidian/), aby přežila reinstalaci pluginu přes BRAT.
+      const bakPath = normalizePath(basePath + "/.obsidian/sbornik-settings-backup.json");
 
-    if (!data) {
-      // data.json chybí – zkus zálohu (mimo plugin složku), pak šablonu
-      try {
-        const bakContent = await this.app.vault.adapter.read(bakPath);
-        data = JSON.parse(bakContent);
-        // obnovit data.json ze zálohy
-        await this.app.vault.adapter.write(dataPath, bakContent);
-      } catch (e) {
+      if (!data) {
+        // data.json chybí – zkus zálohu (mimo plugin složku), pak šablonu
         try {
-          const content = await this.app.vault.adapter.read(normalizePath(basePath + "/.obsidian/plugins/sbornik/data.json.template"));
-          data = JSON.parse(content);
-          // zkopírovat do data.json, aby se nastavení zachránilo i po restartu
-          await this.app.vault.adapter.write(dataPath, content);
-        } catch (e2) {
-          data = {};
+          const bakContent = await this.app.vault.adapter.read(bakPath);
+          data = JSON.parse(bakContent);
+          // obnovit data.json ze zálohy
+          await this.app.vault.adapter.write(dataPath, bakContent);
+        } catch (e) {
+          try {
+            const content = await this.app.vault.adapter.read(normalizePath(basePath + "/.obsidian/plugins/sbornik/data.json.template"));
+            data = JSON.parse(content);
+            // zkopírovat do data.json, aby se nastavení zachránilo i po restartu
+            await this.app.vault.adapter.write(dataPath, content);
+          } catch (e2) {
+            data = {};
+          }
         }
       }
-    }
-    // udržovat zálohu nastavení mimo plugin složku (přežije smazání data.json při aktualizaci pluginu)
-    try {
-      const content = JSON.stringify(data, null, 2);
-      await this.app.vault.adapter.write(bakPath, content);
-    } catch (e) { /* záloha není kritická */ }
+      // udržovat zálohu nastavení mimo plugin složku (přežije smazání data.json při aktualizaci pluginu)
+      try {
+        const content = JSON.stringify(data, null, 2);
+        await this.app.vault.adapter.write(bakPath, content);
+      } catch (e) { /* záloha není kritická */ }
 
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
-    this.settings.sets = (data.sets || []).map((s) => newSet(s));
-    // zajistit .md koncovku u výstupu
-    for (const set of this.settings.sets) {
-      if (set.output && !isAbsolutePath(set.output)) set.output = ensureMd(set.output);
+      this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
+      this.settings.sets = (data.sets || []).map((s) => newSet(s));
+      // zajistit .md koncovku u výstupu
+      for (const set of this.settings.sets) {
+        if (set.output && !isAbsolutePath(set.output)) set.output = ensureMd(set.output);
+      }
+    } catch (e) {
+      // Kritická chyba při načítání nastavení – použít výchozí hodnoty, aby plugin mohl běžet
+      console.warn("[Sborník] Chyba při načítání nastavení:", e);
+      this.settings = Object.assign({}, DEFAULT_SETTINGS, { sets: [] });
     }
   }
 
@@ -913,7 +919,11 @@ module.exports = class SbornikPlugin extends Plugin {
 
   /** Uloží nastavení a vytvoří zálohu mimo plugin složku (přežije reinstalaci přes BRAT). */
   async saveData(data) {
-    await super.saveData(data); // zápis data.json přes základní třídu
+    try {
+      await super.saveData(data); // zápis data.json přes základní třídu
+    } catch (e) {
+      console.warn("[Sborník] super.saveData selhalo:", e);
+    }
     try {
       const basePath = this.app.vault.adapter.getBasePath();
       const bakPath = normalizePath(basePath + "/.obsidian/sbornik-settings-backup.json");
