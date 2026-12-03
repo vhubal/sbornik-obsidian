@@ -1400,15 +1400,17 @@ class MergeSettingTab extends PluginSettingTab {
   renderSet(parent, set) {
     const p = this.plugin;
     // Vytvořit <details> shrnutí pro každou sadu → sbalitelné a clear visual boundary
-    const det = parent.createEl("details", { cls: "nlm-set nlm-details" });
+    const det = parent.createEl("details", { cls: "nlm-set nlm-details" + (set.enabled ? " nlm-set--enabled" : " nlm-set--disabled") });
     det.open = set.enabled; // výchozí stav: zapnuté pokud je enabled
 
-    // summary zobrazí název a stav
+    // summary zobrazí název, stav a počítadlo
     const summary = det.createEl("summary", { cls: "nlm-set-header" });
     summary.createEl("span", { text: set.name, cls: "nlm-set-name" });
     const statusEl = summary.createEl("span", { cls: "nlm-set-status" });
     if (set.enabled) statusEl.textContent = " • zapnuto";
     else statusEl.textContent = " • vypnuto";
+    const statsEl = summary.createEl("span", { cls: "nlm-set-stats" });
+    statsEl.textContent = set.sources.length + " zdroj" + (set.sources.length === 1 ? "" : "e") + (set.excludes.length ? " · " + set.excludes.length + " vyl." : "");
 
     const rerender = () => this.refreshIfOpen();
     const changed = () => { p.requestSave(); p.scheduleSet(set); };

@@ -5,24 +5,46 @@ details.nlm-set {
   border: 1px solid var(--background-modifier-border);
   border-radius: 8px;
   padding: 0;
-  margin: 12px 0 18px;
+  margin: 14px 0 22px;
   background: var(--background-secondary);
   overflow: hidden;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+  position: relative;
+}
+details.nlm-set::before {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0; left: 0;
+  width: 4px;
+  border-radius: 8px 0 0 8px;
+  background: var(--interactive-accent);
+  opacity: 0;
+  transition: opacity 0.2s, background 0.2s;
+}
+details.nlm-set.nlm-set--enabled::before {
+  background: var(--text-success, var(--color-green));
+  opacity: 1;
+}
+details.nlm-set.nlm-set--disabled::before {
+  background: var(--text-faint);
+  opacity: 0.5;
 }
 details.nlm-set[open] {
   border-color: var(--background-modifier-border-hover);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.15);
 }
 
+/* Akcentní barva podle stavu – tečka v záhlaví */
 .nlm-set-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
+  padding: 12px 16px;
   background: var(--background-primary);
   border-bottom: 1px solid var(--background-modifier-border);
   cursor: pointer;
   user-select: none;
+  gap: 10px;
 }
 .nlm-set-header:hover {
   background: var(--background-modifier-hover);
@@ -31,11 +53,25 @@ details.nlm-set[open] {
   font-weight: 600;
   font-size: var(--font-ui-medium);
   color: var(--text-normal);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .nlm-set-status {
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
-  margin-left: 8px;
+  margin-left: 6px;
+  white-space: nowrap;
+}
+.nlm-set-stats {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  margin-left: auto;
+  white-space: nowrap;
+  padding-left: 10px;
+  border-left: 1px solid var(--background-modifier-border);
 }
 
 /* Animace obsahu při otevření/zavření */
@@ -47,11 +83,27 @@ details.nlm-set[open] {
   to { opacity: 1; transform: translateY(0); }
 }
 
+/* Chevron rotace při otevření/zavření */
+details.nlm-set summary::-webkit-details-marker {
+  display: none;
+}
+details.nlm-set summary::after {
+  content: "▾";
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  margin-left: auto;
+  transition: transform 0.2s ease;
+}
+details.nlm-set[open] summary::after {
+  content: "▴";
+  transform: rotate(180deg);
+}
+
 /* Nested details (Vyloučit) – menší padding */
 .nlm-set .nlm-details {
   border: 1px solid var(--background-modifier-border);
   border-radius: 6px;
-  margin: 8px 14px;
+  margin: 8px 16px;
   padding: 0;
   background: var(--background-primary);
 }
@@ -61,6 +113,9 @@ details.nlm-set[open] {
   font-weight: 600;
   color: var(--text-muted);
   cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
 }
 .nlm-set .nlm-details summary:hover {
   background: var(--background-modifier-hover);
@@ -76,7 +131,8 @@ details.nlm-set[open] {
   border: 1px solid var(--background-modifier-border);
   border-radius: 8px;
   padding: 4px 14px 10px;
-  margin: 12px 0 18px;
+  margin: 14px 0 22px;
+  background: var(--background-secondary);
 }
 
 .nlm-row {
@@ -92,7 +148,23 @@ details.nlm-set[open] {
 
 .nlm-subhead {
   border-top: 1px solid var(--background-modifier-border);
-  margin-top: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.nlm-subhead::before {
+  content: "";
+  width: 3px;
+  height: 12px;
+  background: var(--interactive-accent);
+  border-radius: 2px;
 }
 
 .nlm-details summary {
