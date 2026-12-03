@@ -1,0 +1,1552 @@
+"use strict";
+
+const {
+  Plugin, PluginSettingTab, Setting, Notice, Modal,
+  FuzzySuggestModal, TFile, TFolder, Platform, normalizePath,
+  View, setIcon,
+} = require("obsidian");
+
+const VIEW_TYPE = "sbornik-sidebar";
+const VIEW_NAME = "Sborník";
+
+// ┌─────────────────────────────────────────────────────────────────────┐
+// │  YAML – extrakce, sjednocení a výstup (nemazat, ale slepit nahoru) │
+// └─────────────────────────────────────────────────────────────────────┘
+
+const YAML_KEY = /^[\p{L}\p{N}_][\p{L}\p{N}_\- .]{0,40}:\s*/u;
+
+function isYamlBody(lines) {
+  let hasKey = false;
+  let first = true;
+  for (const raw of lines) {
+    const line = raw.replace(/\s+$/, "");
+    if (line === "") continue;
+    if (first) { if (!YAML_KEY.test(line)) return false; first = false; }
+    if (/^\s*#/.test(line)) continue;
+    if (/^\s+\S/.test(line)) continue;
+    if (line === "-" || /^-\s/.test(line)) continue;
+    if (YAML_KEY.test(line)) { hasKey = true; continue; }
+    return false;
+  }
+  return hasKey;
+}
+
+/** Vrátí { yaml: string[], body: string } – první YAML blok na začátku souboru. */
+function splitYaml(text) {
+  const lines = text.replace(/^﻿/, "").split(/\r?\n/);
+  if (lines.length > 0 && lines[0].trim() === "---") {
+    let j = 1;
+    while (j < lines.length && lines[j].trim() !== "---" && lines[j].trim() !== "...") j++;
+    if (j < lines.length) {
+      return { yaml: lines.slice(1, j), body: lines.slice(j + 1).join("\n") };
+    }
+  }
+  return { yaml: [], body: lines.join("\n") };
+}
+
+/** Odstraní YAML blok z těla poznámky (používá se pro tělo ve výstupu). */
+function stripYaml(text, mode) {
+  const lines = text.replace(/^﻿/, "").split(/\r?\n/);
+  const out = [];
+  let fence = null;
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const f = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (f) {
+      if (!fence) fence = { ch: f[1][0], len: f[1].length };
+      else if (f[1][0] === fence.ch && f[1].length >= fence.len && /^\s{0,3}[`~]+\s*$/.test(line)) fence = null;
+      out.push(line); i++; continue;
+    }
+    if (fence) { out.push(line); i++; continue; }
+    const prevBlank = out.length === 0 || out[out.length - 1].trim() === "";
+    const allowed = mode === "all" || out.every(l => l.trim() === "");
+    if (allowed && prevBlank && /^---\s*$/.test(line)) {
+      let j = i + 1;
+      while (j < lines.length && j - i <= 300 && !/^(---|\.\.\.)\s*$/.test(lines[j])) j++;
+      if (j < lines.length && j - i <= 300 && isYamlBody(lines.slice(i + 1, j))) {
+        i = j + 1;
+        while (i < lines.length && lines[i].trim() === "") i++;
+        continue;
+      }
+    }
+    out.push(line); i++;
+  }
+  return out.join("\n").trim();
+}
+
+/** Jednoduchý YAML parser.
+ * Zvládá: skaláry, prázdné hodnoty, vnořené seznamy (odrážky -), inline seznamy [a,b].
+ * Multiline skaláry (|, >) NEjsou podporovány – to je samostatná feature. */
+function parseYamlSimple(yamlLines) {
+  const obj = {};
+  let listKey = null;
+  for (const raw of yamlLines) {
+    const line = raw.replace(/\s+$/, "");
+    if (!line.trim() || /^\s*#/.test(line)) continue;
+
+    // položka seznamu pod předchozím klíčem:  - hodnota
+    const item = line.match(/^\s+-\s*(.*)$/);
+    if (item && listKey) {
+      const v = unquote(item[1].trim());
+      if (v !== "") obj[listKey].push(v);
+      continue;
+    }
+
+    // inline seznam: klíč: [a, b]
+    const colon = line.indexOf(':');
+    if (colon < 0) continue;
+    const key = line.slice(0, colon).trim();
+    const rest = line.slice(colon + 1).trim();
+
+    if (rest === "") {
+      listKey = key;
+      obj[key] = [];
+      continue;
+    }
+    if (rest.startsWith("[") && rest.endsWith("]")) {
+      listKey = null;
+      obj[key] = rest.slice(1, -1).split(",").map((s) => unquote(s.trim())).filter((s) => s !== "");
+      continue;
+    }
+    listKey = null;
+    obj[key] = unquote(rest);
+  }
+  // prázdný klíč bez položek -> prázdný řetězec (kvůli výstupu)
+  for (const k of Object.keys(obj)) {
+    if (Array.isArray(obj[k]) && obj[k].length === 0) obj[k] = "";
+  }
+  return obj;
+}
+
+function unquote(v) {
+  if (v.length >= 2 && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")))) return v.slice(1, -1);
+  return v;
+}
+
+/** Sjednotí více YAML hlaviček do jedné.
+ * - skaláry: první neprázdná hodnota vyhrává (pořadí klíčů = první výskyt)
+ * - seznamy: sjednocení všech položek bez duplicit, v pořadí výskytu
+ * - multiline scalary (|, >): zachovává původní formát, pokud je řádek vícenácti znaků nebo pokud je uvozován závěrem */
+function mergeYamls(yamlArrays) {
+  const merged = {};
+  const order = [];
+  for (const yarr of yamlArrays) {
+    const obj = parseYamlSimple(yarr);
+    for (const [k, v] of Object.entries(obj)) {
+      const isList = Array.isArray(v);
+      if (!(k in merged)) {
+        order.push(k);
+        merged[k] = isList ? v.slice() : v;
+        continue;
+      }
+      if (isList) {
+        if (!Array.isArray(merged[k])) merged[k] = [];
+        for (const item of v) if (!merged[k].includes(item)) merged[k].push(item);
+      } else if ((merged[k] === "" || merged[k] == null) && v !== "") {
+        merged[k] = v; // doplnit chybějící skalár z pozdější poznámky
+      }
+    }
+  }
+  if (!order.length) return "";
+  const out = ["---"];
+  for (const k of order) {
+    const v = merged[k];
+    if (Array.isArray(v)) {
+      out.push(k + ":");
+      for (const item of v) out.push("  - " + (needsQuote(item) ? JSON.stringify(item) : item));
+    } else {
+      out.push(k + ": " + String(v));
+    }
+  }
+  out.push("---");
+  return out.join("\n") + "\n";
+}
+
+/** Hodnota seznamu potřebuje uvozovky (začíná @, obsahuje : apod.). */
+function needsQuote(v) {
+  return /^[@\[{&*!|>'"%#;()]/.test(v) || /: | #/.test(v) || v === "";
+}
+
+/** Nastaví `title` ve sloučené YAML hlavičce podle názvu výstupního souboru. */
+function withTitle(yaml, title) {
+  if (!title) return yaml;
+  const t = needsQuote(title) ? JSON.stringify(title) : title;
+  if (!yaml) return "---\ntitle: " + t + "\n---\n";
+  // Replace only an existing 'title:' line; if none exists, insert one right after the opening '---'.
+  if (/^title:.*$/m.test(yaml)) {
+    return yaml.replace(/^title:.*$/m, "title: " + t);
+  }
+  if (/^---/.test(yaml)) {
+    return yaml.replace(/^(---)/, "$1\n title: " + t);
+  }
+  // Fallback: prepend a fresh YAML block.
+  return "---\ntitle: " + t + "\n---\n" + yaml;
+}
+
+/** Posune všechny nadpisy o jednu úroveň níž (# -> ##, ## -> ###, atd.). ###### zůstává.
+ * Nadpisy uvnitř kódových bloků (``` / ~~~) se neposouvají. */
+function shiftHeadingsDown(text) {
+  const lines = text.split("\n");
+  let fence = null;
+  return lines.map((line) => {
+    const f = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (f) {
+      if (!fence) fence = { ch: f[1][0], len: f[1].length };
+      else if (f[1][0] === fence.ch && f[1].length >= fence.len && /^\s{0,3}[`~]+\s*$/.test(line)) fence = null;
+      return line;
+    }
+    if (fence) return line;
+    return line.replace(/^(#{1,6})\s/, (m, hashes) => (hashes.length >= 6 ? m : "#" + m));
+  }).join("\n");
+}
+
+/** Odstraní první nadpis dané úrovně (mimo kódové bloky). */
+function removeFirstHeading(text, marker) {
+  const lines = text.split("\n");
+  let fence = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const f = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (f) {
+      if (!fence) fence = { ch: f[1][0], len: f[1].length };
+      else if (f[1][0] === fence.ch && f[1].length >= fence.len && /^\s{0,3}[`~]+\s*$/.test(line)) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    if (line.startsWith(marker + " ")) {
+      lines.splice(i, 1);
+      break;
+    }
+  }
+  return lines.join("\n");
+}
+
+/** Jeden H1 na poznámku: název souboru. Pokud tělo už obsahuje H1, ponecháme ho. Jinak přidáme název souboru a ostatní nadpisy posuneme o jednu úroveň níž. Nikdy duplikát. */
+function buildSection(basename, body, heading) {
+  const hasOwnH1 = /^#\s/m.test(body);
+  const addTitle = (heading === "always" || heading === "auto") && !hasOwnH1;
+  if (heading === "none") return body;
+  if (addTitle) {
+    // Přidáme nový H1 (název souboru) → všechny ostatní nadpisy v těle posuneme o jednu úroveň níž.
+    const processed = shiftHeadingsDown(body);
+    return "# " + basename + "\n\n" + processed.replace(/^\n+/, "");
+  }
+  return body;
+}
+
+// ┌─────────────────────────────────────────────────────────────────────┐
+// │  Pomocné funkce                                                     │
+// └─────────────────────────────────────────────────────────────────────┘
+
+const SEPARATORS = { hr: "\n\n---\n\n", blank: "\n\n" };
+
+const DEFAULT_SETTINGS = {
+  debounceSeconds: 3,
+  mergeOnStartup: true,
+  showStatusBar: true,
+  sets: [],
+};
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+const naturalCompare = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+const isAbsolutePath = (p) => /^(~($|[\\/])|\/|[A-Za-z]:[\\/])/.test(p);
+const ensureMd = (p) => p && !p.toLowerCase().endsWith(".md") ? p + ".md" : p;
+const sanitizeName = (s) => s.replace(/[\\/:*?"<>|]/g, "-").trim() || "Sada";
+const parentOf = (p) => { const i = p.lastIndexOf("/"); return i < 0 ? "/" : p.slice(0, i); };
+const inFolder = (p, folder) => folder === "/" || p.startsWith(folder + "/");
+
+function newSet(extra) {
+  return Object.assign({
+    id: uid(),
+    name: "Nová sada",
+    enabled: true,
+    sources: [],
+    excludes: [],
+    fileOrder: [],
+    output: "",
+    recursive: true,
+    yaml: "all",
+    heading: "auto",
+    separator: "hr",
+  }, extra || {});
+}
+
+// ┌─────────────────────────────────────────────────────────────────────┐
+// │  Okna                                                               │
+// └─────────────────────────────────────────────────────────────────────┘
+
+class PathModal extends FuzzySuggestModal {
+  constructor(app, items, onChoose, placeholder) {
+    super(app);
+    this.items = items;
+    this.onChoose = onChoose;
+    this.setPlaceholder(placeholder);
+  }
+  getItems() { return this.items; }
+  getItemText(item) { return item.label; }
+  onChooseItem(item) { this.onChoose(item); }
+}
+
+class ConfirmModal extends Modal {
+  constructor(app, text, confirmLabel, onConfirm) {
+    super(app);
+    this.text = text;
+    this.confirmLabel = confirmLabel;
+    this.onConfirm = onConfirm;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.createEl("p", { text: this.text });
+    const row = contentEl.createDiv({ cls: "modal-button-container" });
+    const ok = row.createEl("button", { text: this.confirmLabel, cls: "mod-warning" });
+    const cancel = row.createEl("button", { text: "Zrušit" });
+    ok.addEventListener("click", () => { this.close(); this.onConfirm(); });
+    cancel.addEventListener("click", () => this.close());
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
+/** Modál pro ruční přerovnání výsledných souborů sady (drag & drop + šipky). */
+class OrderModal extends Modal {
+  constructor(app, plugin, set, onDone) {
+    super(app);
+    this.plugin = plugin;
+    this.set = set;
+    this.onDone = onDone;
+    this.paths = [];
+    this.titles = new Map();
+    this.filter = "";
+    this.dragPath = null;
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    this.modalEl.addClass("nlm-modal");
+    contentEl.addClass("nlm-modal-content");
+    contentEl.createEl("h3", { text: "Pořadí souborů" });
+    contentEl.createEl("p", {
+      text: this.set.name + " · " + this.plugin.resolveFiles(this.set).length + " souborů · táhni za ⠿ nebo použij šipky",
+      cls: "nlm-modal-sub",
+    });
+
+    const files = this.plugin.resolveFiles(this.set);
+    this.titles = new Map(files.map((f) => [f.path, f.basename]));
+    this.paths = files.map((f) => f.path);
+
+    const bar = contentEl.createDiv({ cls: "nlm-modal-bar" });
+    const search = bar.createEl("input", { type: "search", placeholder: "Filtrovat soubory…", cls: "nlm-search" });
+    search.addEventListener("input", () => {
+      this.filter = search.value.trim().toLowerCase();
+      this.renderList();
+    });
+    const btnAlpha = bar.createEl("button", { text: "Abecedně" });
+    btnAlpha.setAttribute("title", "Obnovit výchozí abecední pořadí");
+    btnAlpha.addEventListener("click", () => {
+      this.paths.sort((a, b) => naturalCompare(a, b));
+      this.renderList();
+    });
+
+    if (!this.paths.length) {
+      contentEl.createEl("p", { text: "Sada zatím neobsahuje žádné poznámky.", cls: "setting-item-description" });
+    }
+
+    this.listEl = contentEl.createDiv({ cls: "nlm-order-list" });
+
+    const foot = contentEl.createDiv({ cls: "modal-button-container" });
+    const save = foot.createEl("button", { text: "Uložit pořadí", cls: "mod-cta" });
+    save.addEventListener("click", () => this.save());
+    const cancel = foot.createEl("button", { text: "Zrušit" });
+    cancel.addEventListener("click", () => this.close());
+
+    this.renderList();
+  }
+
+  renderList() {
+    if (!this.listEl) return;
+    this.listEl.empty();
+    const visible = this.paths.filter((p) => {
+      if (!this.filter) return true;
+      const name = (this.titles.get(p) || p).toLowerCase();
+      return name.includes(this.filter) || p.toLowerCase().includes(this.filter);
+    });
+    if (!visible.length) {
+      this.listEl.createEl("p", { text: "Nic nenalezeno.", cls: "setting-item-description" });
+      return;
+    }
+    for (const p of visible) {
+      const i = this.paths.indexOf(p);
+      const row = this.listEl.createDiv({ cls: "nlm-order-row" });
+      row.setAttribute("draggable", "true");
+      row.createEl("span", { text: String(i + 1), cls: "nlm-order-num" });
+      row.createEl("span", { text: "⠿", cls: "nlm-order-handle" });
+      const label = row.createEl("span", { text: this.titles.get(p) || p, cls: "nlm-order-name" });
+      label.setAttribute("title", p);
+
+      const acts = row.createDiv({ cls: "nlm-order-acts" });
+      const mk = (text, title, fn, disabled) => {
+        const b = acts.createEl("button", { text, cls: "nlm-order-btn" });
+        b.setAttribute("title", title);
+        b.disabled = !!disabled;
+        b.addEventListener("click", (e) => { e.stopPropagation(); fn(); });
+      };
+      mk("⤒", "Na začátek", () => this.move(i, 0), i === 0);
+      mk("↑", "Výš", () => this.move(i, i - 1), i === 0);
+      mk("↓", "Níž", () => this.move(i, i + 1), i === this.paths.length - 1);
+      mk("⤓", "Na konec", () => this.move(i, this.paths.length - 1), i === this.paths.length - 1);
+
+      row.addEventListener("dragstart", (e) => {
+        this.dragPath = p;
+        row.addClass("is-dragging");
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+      });
+      row.addEventListener("dragend", () => {
+        this.dragPath = null;
+        this.listEl.querySelectorAll(".nlm-order-row").forEach((el) => {
+          el.removeClass("is-dragging");
+          el.removeClass("is-drop-target");
+        });
+      });
+      row.addEventListener("dragover", (e) => {
+        if (!this.dragPath || this.dragPath === p) return;
+        e.preventDefault();
+        row.addClass("is-drop-target");
+      });
+      row.addEventListener("dragleave", () => {
+        this.listEl.querySelectorAll(".nlm-order-row").forEach((el) => {
+          el.removeClass("is-drop-target");
+        });
+      });
+      row.addEventListener("drop", (e) => {
+        e.preventDefault();
+        row.removeClass("is-drop-target");
+        if (!this.dragPath || this.dragPath === p) return;
+        const from = this.paths.indexOf(this.dragPath);
+        const to = this.paths.indexOf(p);
+        if (from < 0 || to < 0) return;
+        this.paths.splice(from, 1);
+        this.paths.splice(to, 0, this.dragPath);
+        this.dragPath = null;
+        this.renderList();
+      });
+    }
+  }
+
+  move(from, to) {
+    if (to < 0 || to >= this.paths.length || from === to) return;
+    const [item] = this.paths.splice(from, 1);
+    this.paths.splice(to, 0, item);
+    this.renderList();
+  }
+
+  save() {
+    const def = this.plugin.defaultOrderPaths(this.set);
+    const same = this.paths.length === def.length && this.paths.every((p, i) => p === def[i]);
+    this.set.fileOrder = same ? [] : this.paths.slice();
+    this.plugin.requestSave();
+    if (this.onDone) this.onDone();
+    this.close();
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
+/** Náhled sloučeného souboru bez zápisu (dry-run). */
+class PreviewModal extends Modal {
+  constructor(app, plugin, set) {
+    super(app);
+    this.plugin = plugin;
+    this.set = set;
+  }
+
+  async onOpen() {
+    const { contentEl } = this;
+    this.modalEl.addClass("nlm-modal");
+    contentEl.addClass("nlm-modal-content");
+    contentEl.createEl("h3", { text: "Náhled sloučení" });
+    const out = (this.set.output || "").trim();
+    contentEl.createEl("p", { text: this.set.name + " → " + (out || "výstup není zadán"), cls: "nlm-modal-sub" });
+
+    const info = contentEl.createDiv({ cls: "nlm-preview-info", text: "Počítám…" });
+    const pre = contentEl.createEl("pre", { cls: "nlm-preview-body" });
+
+    const foot = contentEl.createDiv({ cls: "modal-button-container" });
+    const btnWrite = foot.createEl("button", { text: "Zapsat teď", cls: "mod-cta" });
+    btnWrite.disabled = true;
+    const btnClose = foot.createEl("button", { text: "Zavřít" });
+    btnClose.addEventListener("click", () => this.close());
+
+    let res;
+    try {
+      res = await this.plugin.buildContent(this.set);
+    } catch (e) {
+      info.setText("Chyba: " + String((e && e.message) || e));
+      return;
+    }
+    const bytes = new TextEncoder().encode(res.content).length;
+    const h1 = (res.content.match(/^# /gm) || []).length;
+    const nocite = (res.yaml.match(/^\s+- /gm) || []).length;
+    info.setText(res.count + " poznámek · " + Math.max(1, Math.round(bytes / 1024)) + " kB · H1: " + h1 + " · nocite: " + nocite);
+
+    const limit = 60000;
+    pre.setText(res.content.length > limit
+      ? res.content.slice(0, limit) + "\n\n… zkráceno, celkem " + res.content.length + " znaků"
+      : res.content);
+
+    btnWrite.disabled = false;
+    btnWrite.addEventListener("click", async () => {
+      btnWrite.disabled = true;
+      try {
+        const r = await this.plugin.doMerge(this.set);
+        new Notice(r.changed ? "Zapsáno – " + r.count + " poznámek" : "Výstup už je aktuální");
+        this.close();
+      } catch (e) {
+        new Notice("Chyba: " + String((e && e.message) || e));
+        btnWrite.disabled = false;
+      }
+    });
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
+// ┌─────────────────────────────────────────────────────────────────────┐
+// │  Boční panel (sidebar)                                              │
+// └─────────────────────────────────────────────────────────────────────┘
+
+const STATE_ICONS = {
+  ok: ["check", "check-circle-2"],
+  stale: ["clock", "circle-dashed"],
+  busy: ["loader-2", "refresh-cw"],
+  error: ["alert-triangle", "x"],
+};
+
+/** Vloží ikonkový čip stavu (stejný jazyk jako v panelu souborů). */
+function stateIcon(parent, state) {
+  const b = parent.createSpan({ cls: "sbornik-badge sbornik-" + state });
+  for (const name of STATE_ICONS[state] || []) {
+    setIcon(b, name);
+    if (b.querySelector("svg")) break;
+  }
+  return b;
+}
+
+class MergeSidebarView extends View {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+  }
+
+  getViewType() { return VIEW_TYPE; }
+  getDisplayText() { return VIEW_NAME; }
+
+  async onOpen() {
+    const { containerEl } = this;
+    containerEl.empty();
+
+    // Hlavička
+    const header = containerEl.createDiv({ cls: "nlm-sidebar-header" });
+    header.createEl("h2", { text: VIEW_NAME });
+
+    // globální akce
+    const bar = containerEl.createDiv({ cls: "nlm-sidebar-bar" });
+    const btnAll = bar.createEl("button", { cls: "mod-cta" });
+    setIcon(btnAll, "layers");
+    btnAll.createSpan({ text: "Sloučit vše" });
+    btnAll.addEventListener("click", async () => { await this.plugin.mergeAllNow(); this.render(); });
+
+    const btnRefresh = bar.createEl("button");
+    setIcon(btnRefresh, "refresh-cw");
+    btnRefresh.createSpan({ text: "Obnovit" });
+    btnRefresh.addEventListener("click", () => this.render());
+
+    // seznam sad
+    containerEl.createEl("h3", { text: "Sady", cls: "nlm-sidebar-h3" });
+
+    this.listEl = containerEl.createDiv({ cls: "nlm-sidebar-list" });
+    this.render();
+  }
+
+  async onClose() { /* nic */ }
+
+  render() {
+    if (!this.listEl) return;
+    this.listEl.empty();
+    const sets = this.plugin.settings.sets;
+    if (!sets.length) {
+      const empty = this.listEl.createDiv({ cls: "nlm-empty" });
+      empty.createEl("span", { text: "•" });
+      empty.createEl("p", { text: "Zatím žádná sada." });
+      empty.createEl("p", { text: "Přidejte si ji v Nastavení → Sborník nebo přes pravé tlačítko na složku či poznámku.", cls: "nlm-empty-hint" });
+      return;
+    }
+
+    // celkový počet
+    const enabledCount = sets.filter((s) => s.enabled).length;
+    const total = sets.length;
+    const countBar = this.listEl.createDiv({ cls: "nlm-count-bar" });
+    countBar.createEl("span", { text: enabledCount + " / " + total + " aktivních", cls: "nlm-count-text" });
+
+    for (const set of sets) this.renderSetRow(set);
+  }
+
+  renderSetRow(set) {
+    const rt = this.plugin.rt.get(set.id);
+    const busy = !!(rt && rt.busy);
+    const card = this.listEl.createDiv({ cls: "nlm-card" + (set.enabled ? "" : " is-disabled") + (busy ? " is-busy" : "") });
+
+    // hlavička: přepínač + název
+    const head = card.createDiv({ cls: "nlm-card-head" });
+    const toggle = head.createEl("input", { type: "checkbox", cls: "nlm-card-toggle" });
+    toggle.checked = set.enabled;
+    toggle.setAttribute("title", set.enabled ? "Sada je zapnutá" : "Sada je vypnutá");
+    toggle.addEventListener("change", () => { set.enabled = toggle.checked; this.plugin.requestSave(); this.render(); });
+    head.createEl("span", { text: set.name, cls: "nlm-card-name" });
+    const count = rt && rt.count != null ? rt.count : null;
+
+    // výstup – název souboru + zkrácená složka (bez RTL hacku)
+    const out = (set.output || "").trim();
+    const outEl = card.createDiv({ cls: "nlm-card-out" });
+    outEl.setAttribute("title", out || "výstup není zadán");
+    if (!out) {
+      outEl.createEl("span", { text: "výstup není zadán", cls: "nlm-muted" });
+    } else {
+      const parts = out.split("/");
+      const file = parts.pop();
+      outEl.createEl("span", { text: "→", cls: "nlm-card-arrow" });
+      outEl.createEl("span", { text: file, cls: "nlm-card-file" });
+      if (parts.length) outEl.createEl("span", { text: parts.join("/"), cls: "nlm-card-dir" });
+    }
+
+    // stav
+    const status = card.createDiv({ cls: "nlm-card-status" });
+    if (busy) {
+      stateIcon(status, "busy");
+      status.createEl("span", { text: "slučuje se…", cls: "nlm-busy" });
+    } else if (rt && rt.time) {
+      const t = new Date(rt.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      if (rt.error) {
+        stateIcon(status, "error");
+        status.createEl("span", { text: rt.error, cls: "nlm-error" });
+      } else {
+        stateIcon(status, "ok");
+        const parts = [t];
+        if (count != null) parts.push(count + " souborů");
+        parts.push(Math.max(1, Math.round(rt.bytes / 1024)) + " kB");
+        status.createEl("span", { text: parts.join(" · "), cls: "nlm-ok" });
+      }
+    } else {
+      stateIcon(status, "stale");
+      status.createEl("span", { text: count != null ? count + " souborů · nesloučeno" : "Zatím nesloučeno", cls: "nlm-muted" });
+    }
+
+    // akce
+    const actions = card.createDiv({ cls: "nlm-card-actions" });
+    const btnMerge = actions.createEl("button", { cls: "mod-cta nlm-btn-sm nlm-primary" + (busy ? " is-busy" : "") });
+    setIcon(btnMerge, busy ? "loader-2" : "play");
+    btnMerge.createSpan({ text: busy ? "Slučuje…" : "Sloučit" });
+    btnMerge.disabled = busy || !set.enabled;
+    btnMerge.addEventListener("click", async () => { await this.plugin.runSet(set, true); this.render(); });
+
+    const btnPreview = actions.createEl("button", { cls: "nlm-btn-sm" });
+    setIcon(btnPreview, "eye");
+    btnPreview.createSpan({ text: "Náhled" });
+    btnPreview.addEventListener("click", () => new PreviewModal(this.plugin.app, this.plugin, set).open());
+
+    const btnOpen = actions.createEl("button", { cls: "nlm-btn-sm" });
+    setIcon(btnOpen, "external-link");
+    btnOpen.createSpan({ text: "Otevřít" });
+    btnOpen.disabled = !out;
+    btnOpen.addEventListener("click", () => this.plugin.openOutput(set));
+
+    const btnOrder = actions.createEl("button", { cls: "nlm-btn-sm" });
+    setIcon(btnOrder, "list-ordered");
+    btnOrder.createSpan({ text: "Pořadí…" });
+    btnOrder.disabled = !set.enabled;
+    btnOrder.addEventListener("click", () => new OrderModal(this.plugin.app, this.plugin, set, () => {
+      this.plugin.scheduleSet(set);
+      this.render();
+    }).open());
+  }
+}
+
+// ┌─────────────────────────────────────────────────────────────────────┐
+//  Plugin                                                               │
+// └─────────────────────────────────────────────────────────────────────┘
+
+module.exports = class SbornikPlugin extends Plugin {
+  async onload() {
+    this.rt = new Map();
+    this.timers = new Map();
+    this.cache = new Map();
+    this._explorerCache = new Map();
+    this._explorerFlushTimer = null;
+    this.settingTab = null;
+    this.sidebarView = null;
+
+    await this.loadSettings();
+
+    // registrace bočního panelu
+    this.registerView(VIEW_TYPE, (leaf) => {
+      this.sidebarView = new MergeSidebarView(leaf, this);
+      return this.sidebarView;
+    });
+
+    this.settingTab = new MergeSettingTab(this.app, this);
+    this.addSettingTab(this.settingTab);
+
+    this.statusBarEl = this.addStatusBarItem();
+    this.updateStatusBar();
+
+    // tlačítko v pásu karet – otevře boční panel
+    this.addRibbonIcon("book-open", "Otevřít panel Sborníku", () => this.openSidebar());
+
+    this.addCommand({
+      id: "merge-all-now",
+      name: "Sloučit všechny sady teď",
+      callback: () => this.mergeAllNow(),
+    });
+    this.addCommand({
+      id: "merge-one-now",
+      name: "Sloučit vybranou sadu teď…",
+      callback: () => {
+        if (!this.settings.sets.length) { new Notice("Zatím nemáte žádnou sadu."); return; }
+        this.pickSet(false, (set) => this.runSet(set, true));
+      },
+    });
+    this.addCommand({
+      id: "open-sidebar",
+      name: "Otevřít panel Sborníku",
+      callback: () => this.openSidebar(),
+    });
+    this.addCommand({
+      id: "add-current-note",
+      name: "Přidat aktuální poznámku do sady…",
+      checkCallback: (checking) => {
+        const f = this.app.workspace.getActiveFile();
+        if (!f || f.extension !== "md") return false;
+        if (!checking) this.addToSet(f);
+        return true;
+      },
+    });
+
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      const isFolder = file instanceof TFolder;
+      if (!isFolder && !(file instanceof TFile && file.extension === "md")) return;
+      menu.addItem((item) => item
+        .setTitle("Sloučit: přidat do sady…")
+        .setIcon("layers")
+        .onClick(() => this.addToSet(file)));
+      for (const set of this.settings.sets) {
+        if (set.sources.some((s) => s.path === file.path)) {
+          menu.addItem((item) => item
+            .setTitle("Sloučit: odebrat ze sady „" + set.name + "“")
+            .setIcon("x")
+            .onClick(() => this.removeFromSet(set, file)));
+        }
+      }
+    }));
+
+    this.app.workspace.onLayoutReady(() => {
+      this.registerEvent(this.app.vault.on("modify", (f) => this.onFileEvent(f)));
+      this.registerEvent(this.app.vault.on("create", (f) => this.onFileEvent(f)));
+      this.registerEvent(this.app.vault.on("delete", (f) => this.onFileEvent(f)));
+      this.registerEvent(this.app.vault.on("rename", (f, oldPath) => this.onRename(f, oldPath)));
+      this.registerEvent(this.app.workspace.on("layout-change", () => this.watchExplorer()));
+      this.watchExplorer();
+      if (this.settings.mergeOnStartup) {
+        for (const set of this.settings.sets) if (set.enabled) this.scheduleSet(set);
+      }
+    });
+  }
+
+  onunload() {
+    for (const t of this.timers.values()) clearTimeout(t);
+    this.timers.clear();
+    clearTimeout(this._saveTimer);
+    clearTimeout(this._explorerFlushTimer);
+    if (this._explorerObserver) { this._explorerObserver.disconnect(); this._explorerObserver = null; }
+    this.saveData(this.settings);
+  }
+
+  /** Obsluhuje změny nastavení v data.json (iCloud, Google Drive sync). */
+  onExternalSettingsChange() {
+    this.loadSettings();
+    this.refreshExplorer();
+    this.render();
+  }
+
+  async openSidebar() {
+    // Open in right sidebar instead of creating a new tab
+    const leaf = this.app.workspace.getRightLeaf(false);
+    await leaf.setViewState({ type: VIEW_TYPE, active: true });
+    this.app.workspace.revealLeaf(leaf);
+  }
+
+  // ---- indikátor ve file exploreru --------------------------------------
+  /** Stav výstupu sady: busy | error | stale | ok (s cache). */
+  getExplorerState(set) {
+    const cached = this._explorerCache.get(set.id);
+    if (cached) return cached.state;
+    const rt = this.rt.get(set.id);
+    if (rt && rt.busy) return "busy";
+    if (rt && rt.error) return "error";
+    if (!rt || !rt.time) return "stale";
+    let newest = 0;
+    for (const f of this.resolveFiles(set)) {
+      if (f.stat && f.stat.mtime > newest) newest = f.stat.mtime;
+    }
+    const state = newest > rt.time + 1000 ? "stale" : "ok";
+    this._explorerCache.set(set.id, { state, newest });
+    return state;
+  }
+
+  /** Dorazí badge k výstupním souborům v panelu souborů (idempotentní, bez překreslení stromu). */
+  refreshExplorer() {
+    const root = document.querySelector('.workspace-leaf-content[data-type="file-explorer"]');
+    if (!root) return;
+    const map = new Map();
+    for (const set of this.settings.sets) {
+      const out = (set.output || "").trim();
+      if (!out || isAbsolutePath(out)) continue;
+      map.set(normalizePath(out), this.getExplorerState(set));
+    }
+    const LABEL = { ok: "Sborník: aktuální", stale: "Sborník: čeká na sloučení", busy: "Sborník: slučuje se…", error: "Sborník: chyba" };
+    const ICONS = STATE_ICONS;
+    this._explorerPatch = true;
+    try {
+      for (const el of root.querySelectorAll(".nav-file-title[data-path]")) {
+        const p = el.getAttribute("data-path");
+        const state = map.get(p);
+        const badge = el.querySelector(".sbornik-badge");
+        if (!state) {
+          if (badge) badge.remove();
+          if (el.hasAttribute("data-sbornik")) el.removeAttribute("data-sbornik");
+          continue;
+        }
+        if (badge && el.getAttribute("data-sbornik") === state) continue;
+        el.setAttribute("data-sbornik", state);
+        const b = badge || el.createSpan({ cls: "sbornik-badge" });
+        b.className = "sbornik-badge sbornik-" + state;
+        b.empty();
+        for (const name of ICONS[state]) {
+          setIcon(b, name);
+          if (b.querySelector("svg")) break;
+        }
+        b.setAttribute("aria-label", LABEL[state]);
+        b.setAttribute("title", LABEL[state]);
+        // znovu spustit náběh čipu při každé změně stavu
+        void b.offsetWidth;
+        b.classList.add("is-pop");
+      }
+    } finally {
+      this._explorerPatch = false;
+    }
+  }
+
+  /** Plánuje refreshExplorer() s debounce 200 ms, aby se víc volání sloučilo do jednoho. */
+  flushExplorer() {
+    clearTimeout(this._explorerFlushTimer);
+    this._explorerFlushTimer = setTimeout(() => {
+      this._explorerFlushTimer = null;
+      this.refreshExplorer();
+    }, 200);
+  }
+
+  /** Sleduje překreslení panelu souborů; vlastní zápisy ignoruje, ostatní sdruží do jednoho běhu. */
+  watchExplorer() {
+    const root = document.querySelector('.workspace-leaf-content[data-type="file-explorer"]');
+    if (this._explorerObserver) { this._explorerObserver.disconnect(); this._explorerObserver = null; }
+    if (!root) return;
+    this._explorerObserver = new MutationObserver(() => {
+      if (this._explorerPatch) return;
+      this.flushExplorer();
+    });
+    this._explorerObserver.observe(root, { childList: true, subtree: true });
+    this.refreshExplorer();
+  }
+
+  // ---- nastavení ---------------------------------------------------------
+  async loadSettings() {
+    let data = await this.loadData();
+    if (!data) {
+      // data.json chybí – zkus načíst ze šablony v adresáři pluginu
+      try {
+        const basePath = this.app.vault.adapter.getBasePath();
+        const templatePath = basePath + "/.obsidian/plugins/sbornik/data.json.template";
+        const content = await this.app.vault.adapter.read(templatePath);
+        data = JSON.parse(content);
+        // zkopírovat do data.json, aby se nastavení zachránilo i po restartu
+        const dataPath = basePath + "/.obsidian/plugins/sbornik/data.json";
+        await this.app.vault.adapter.write(dataPath, content);
+      } catch (e) {
+        data = {};
+      }
+    }
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
+    this.settings.sets = (data.sets || []).map((s) => newSet(s));
+    // zajistit .md koncovku u výstupu
+    for (const set of this.settings.sets) {
+      if (set.output && !isAbsolutePath(set.output)) set.output = ensureMd(set.output);
+    }
+  }
+
+  requestSave() {
+    clearTimeout(this._saveTimer);
+    this._saveTimer = setTimeout(() => this.saveData(this.settings), 400);
+  }
+
+  // ---- výběr cest, sady --------------------------------------------------
+  pathExists(item) {
+    return item.path === "/" || !!this.app.vault.getAbstractFileByPath(item.path);
+  }
+
+  pickPath(kind, cb) {
+    let items;
+    if (kind === "folder") {
+      items = this.app.vault.getAllLoadedFiles()
+        .filter((f) => f instanceof TFolder)
+        .map((f) => ({ path: f.path, label: f.path === "/" ? "/ (celý vault)" : f.path }));
+    } else {
+      items = this.app.vault.getMarkdownFiles().map((f) => ({ path: f.path, label: f.path }));
+    }
+    new PathModal(this.app, items, (it) => cb(it.path),
+      kind === "folder" ? "Vyberte složku…" : "Vyberte poznámku…").open();
+  }
+
+  pickSet(allowNew, cb) {
+    const items = [];
+    if (allowNew) items.push({ label: "➕ Nová sada", isNew: true });
+    for (const set of this.settings.sets) items.push({ label: set.name, set });
+    new PathModal(this.app, items, (it) => cb(it.isNew ? null : it.set), "Vyberte sadu…").open();
+  }
+
+  addToSet(file) {
+    this.pickSet(true, (set) => {
+      const isFolder = file instanceof TFolder;
+      const type = isFolder ? "folder" : "file";
+      if (!set) {
+        const name = isFolder ? (file.path === "/" ? this.app.vault.getName() : file.name) : file.basename;
+        set = newSet({ name, output: "Sloučeno/" + sanitizeName(name) + ".md" });
+        this.settings.sets.push(set);
+      }
+      if (!set.sources.some((s) => s.type === type && s.path === file.path)) {
+        set.sources.push({ type, path: file.path });
+      }
+      this.requestSave();
+      this.scheduleSet(set);
+      new Notice("Přidáno do sady „" + set.name + "“");
+      if (this.settingTab) this.settingTab.refreshIfOpen();
+      if (this.sidebarView) this.sidebarView.render();
+    });
+  }
+
+  removeFromSet(set, file) {
+    set.sources = set.sources.filter((s) => s.path !== file.path);
+    this.requestSave();
+    this.scheduleSet(set);
+    new Notice("Odebráno ze sady „" + set.name + "“");
+    if (this.settingTab) this.settingTab.refreshIfOpen();
+    if (this.sidebarView) this.sidebarView.render();
+  }
+
+  // ---- události ----------------------------------------------------------
+  outputPaths() {
+    const s = new Set();
+    for (const set of this.settings.sets) {
+      const o = (set.output || "").trim();
+      if (o && !isAbsolutePath(o)) s.add(normalizePath(o));
+    }
+    return s;
+  }
+
+  isExcluded(set, p) {
+    return set.excludes.some((e) => (e.type === "file" ? e.path === p : inFolder(p, e.path)));
+  }
+
+  /** Patří soubor na cestě p do sady? */
+  matches(set, p, outputs) {
+    if (!p || !p.toLowerCase().endsWith(".md")) return false;
+    if ((outputs || this.outputPaths()).has(p)) return false;
+    if (this.isExcluded(set, p)) return false;
+    return set.sources.some((s) => {
+      if (s.type === "file") return s.path === p;
+      if (!inFolder(p, s.path)) return false;
+      return set.recursive || parentOf(p) === s.path;
+    });
+  }
+
+  onFileEvent(file) {
+    if (!file) return;
+    if (!(file instanceof TFile)) {
+      for (const set of this.settings.sets) {
+        if (set.enabled && this.overlaps(set, file.path)) this.scheduleSet(set);
+      }
+      return;
+    }
+    this.cache.delete(file.path);
+    const outputs = this.outputPaths();
+    for (const set of this.settings.sets) {
+      if (set.enabled && this.matches(set, file.path, outputs)) this.scheduleSet(set);
+    }
+  }
+
+  overlaps(set, p) {
+    return set.sources.some((s) =>
+      s.path === p || inFolder(s.path, p) || (s.type === "folder" && inFolder(p, s.path)));
+  }
+
+  onRename(file, oldPath) {
+    const touched = this.updatePathsOnRename(oldPath, file.path);
+    this.cache.delete(oldPath);
+    this.cache.delete(file.path);
+    const outputs = this.outputPaths();
+    for (const set of this.settings.sets) {
+      if (!set.enabled) continue;
+      if (touched.has(set) || this.matches(set, file.path, outputs) || this.matches(set, oldPath, outputs)) {
+        this.scheduleSet(set);
+      }
+    }
+    if (touched.size && this.settingTab) this.settingTab.refreshIfOpen();
+    if (touched.size && this.sidebarView) this.sidebarView.render();
+  }
+
+  updatePathsOnRename(oldPath, newPath) {
+    const touched = new Set();
+    const fix = (p) => {
+      if (p === oldPath) return newPath;
+      if (p.startsWith(oldPath + "/")) return newPath + p.slice(oldPath.length);
+      return p;
+    };
+    for (const set of this.settings.sets) {
+      for (const list of [set.sources, set.excludes]) {
+        for (const item of list) {
+          const np = fix(item.path);
+          if (np !== item.path) { item.path = np; touched.add(set); }
+        }
+      }
+      if (Array.isArray(set.fileOrder)) {
+        const fixed = set.fileOrder.map((p) => fix(p));
+        if (fixed.some((p, i) => p !== set.fileOrder[i])) { set.fileOrder = fixed; touched.add(set); }
+      }
+      const o = (set.output || "").trim();
+      if (o && !isAbsolutePath(o)) {
+        const np = fix(normalizePath(o));
+        if (np !== normalizePath(o)) { set.output = np; touched.add(set); }
+      }
+    }
+    if (touched.size) this.requestSave();
+    return touched;
+  }
+
+  // ---- plánování a běh ---------------------------------------------------
+  scheduleSet(set) {
+    clearTimeout(this.timers.get(set.id));
+    const ms = Math.max(0.1, Number(this.settings.debounceSeconds) || 3) * 1000;
+    this.timers.set(set.id, setTimeout(() => this.runSet(set), ms));
+    this._explorerCache.delete(set.id);
+    this.flushExplorer();
+  }
+
+  async mergeAllNow() {
+    const active = this.settings.sets.filter((s) => s.enabled);
+    if (!active.length) { new Notice("Žádná zapnutá sada."); return; }
+    // Aggreguj chyby pro každou sadu
+    const results = {};
+    for (const set of active) {
+      clearTimeout(this.timers.get(set.id));
+      try {
+        await this.runSet(set, true);
+        const rt = this.rt.get(set.id);
+        results.set(set.id, { changed: !rt.error, error: rt.error });
+      } catch (e) {
+        results.set(set.id, { changed: false, error: String(e.message) });
+      }
+      if (!results[set.id].changed) continue;
+    }
+    let ok = 0;
+    for (const [id, r] of Object.entries(results)) {
+      if (r.changed) ok++;
+    }
+    new Notice("Slučeno sad: " + ok + " / " + active.length + " (chybí: " + Object.values(results).filter(r => !r.changed).map(x => x.error).join(", ") + "))");
+    this.updateStatusBar();
+    if (this.sidebarView) this.sidebarView.render();
+  }
+
+  async runSet(set, announce) {
+    let rt = this.rt.get(set.id);
+    if (!rt) { rt = {}; this.rt.set(set.id, rt); }
+    if (rt.busy) { rt.again = true; return; }
+    rt.busy = true;
+    this.updateStatusBar();
+    if (this.sidebarView) this.sidebarView.render();
+    try {
+      do {
+        rt.again = false;
+        const res = await this.doMerge(set);
+        Object.assign(rt, res, { time: Date.now(), error: null });
+        if (announce && res.changed) new Notice("Sada „" + set.name + "“ aktualizována (" + res.count + " poznámek)");
+        else if (announce) new Notice("Sada „" + set.name + "“ je aktuální");
+      } while (rt.again);
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      if (rt.error !== msg) new Notice("Sada „" + set.name + "“: " + msg);
+      rt.error = msg;
+      rt.time = Date.now();
+      console.error("[Sborník]", err);
+    } finally {
+      rt.busy = false;
+      this.updateStatusBar();
+      this._explorerCache.delete(set.id);
+      this.flushExplorer();
+      if (this.settingTab) this.settingTab.refreshStatus(set);
+      if (this.sidebarView) this.sidebarView.render();
+    }
+  }
+
+  resolveFiles(set, outputs) {
+    const vault = this.app.vault;
+    if (!outputs) outputs = this.outputPaths();
+    const seen = new Set();
+    const files = [];
+    const add = (f) => {
+      // explicitní pojistka: výstupní soubor téže sady se nesmí sám do sebe slučovat (zacyklení)
+      if (f.path === normalizePath(set.output)) return;
+      if (f.extension !== "md" || outputs.has(f.path) || seen.has(f.path) || this.isExcluded(set, f.path)) return;
+      seen.add(f.path);
+      files.push(f);
+    };
+    for (const src of set.sources) {
+      if (src.type === "file") {
+        const f = vault.getAbstractFileByPath(src.path);
+        if (f instanceof TFile) add(f);
+        continue;
+      }
+      const folder = src.path === "/" ? vault.getRoot() : vault.getAbstractFileByPath(src.path);
+      if (!(folder instanceof TFolder)) continue;
+      const found = [];
+      const walk = (fd) => {
+        for (const ch of fd.children) {
+          if (ch instanceof TFile) { if (ch.extension === "md") found.push(ch); }
+          else if (ch instanceof TFolder && set.recursive) walk(ch);
+        }
+      };
+      walk(folder);
+      found.sort((a, b) => naturalCompare(a.path, b.path));
+      found.forEach(add);
+    }
+    return this.applyFileOrder(set, files);
+  }
+
+  /** Použije vlastní pořadí souborů (set.fileOrder). Soubory mimo seznam zůstanou na konci. */
+  applyFileOrder(set, files) {
+    const order = Array.isArray(set.fileOrder) ? set.fileOrder : [];
+    if (!order.length) return files;
+    const rank = new Map();
+    order.forEach((p, i) => rank.set(p, i));
+    return files
+      .map((f, i) => ({ f, i, r: rank.has(f.path) ? rank.get(f.path) : Infinity }))
+      .sort((a, b) => (a.r === b.r ? a.i - b.i : a.r - b.r))
+      .map((x) => x.f);
+  }
+
+  /** Vrátí {yaml, cleanedBody} z cache (invalidace podle mtime/size). */
+  async getParsed(file, mode) {
+    let e = this.cache.get(file.path);
+    if (!e || e.mtime !== file.stat.mtime || e.size !== file.stat.size) {
+      e = { mtime: file.stat.mtime, size: file.stat.size };
+      this.cache.set(file.path, e);
+    }
+    if (e.yaml === undefined || e[mode] === undefined) {
+      const text = await this.app.vault.cachedRead(file);
+      const { yaml, body } = splitYaml(text);
+      e.yaml = yaml;
+      e[mode] = stripYaml(body, mode);
+    }
+    return { yaml: e.yaml, cleaned: e[mode] };
+  }
+
+  /** Sestaví obsah sloučeného souboru bez zápisu (používá náhled i sloučení). */
+  async buildContent(set) {
+    let out = (set.output || "").trim();
+    if (!out) throw new Error("Není zadán výstupní soubor.");
+    out = ensureMd(out);
+    set.output = out;
+    if (isAbsolutePath(out) && !Platform.isDesktopApp) {
+      throw new Error("Absolutní cesta funguje jen v počítači, ne v mobilní aplikaci.");
+    }
+
+    const outputs = this.outputPaths();
+    const sections = [];
+    const yamlParts = [];
+    const files = this.resolveFiles(set, outputs);
+    for (const file of files) {
+      const { yaml, cleaned } = await this.getParsed(file, set.yaml);
+      if (set.yaml === "first") {
+        if (yaml.length && !yamlParts.length) yamlParts.push(yaml);
+      } else {
+        if (yaml.length) yamlParts.push(yaml);
+      }
+      if (cleaned) sections.push(buildSection(file.basename, cleaned, set.heading));
+    }
+
+    const mergedYaml = mergeYamls(yamlParts);
+    const outName = out.replace(/\.md$/i, "").split("/").pop();
+    const finalYaml = withTitle(mergedYaml, outName);
+    const content = finalYaml + sections.join(SEPARATORS[set.separator] || SEPARATORS.hr) + (sections.length ? "\n" : "");
+    return { out, content, count: sections.length, files, yaml: finalYaml };
+  }
+
+  async doMerge(set) {
+    const { out, content, count } = await this.buildContent(set);
+    const changed = isAbsolutePath(out) ? await this.writeAbsolute(out, content) : await this.writeVault(out, content);
+    return { changed, count, bytes: new TextEncoder().encode(content).length };
+  }
+
+  /** Výchozí (abecední) pořadí cest bez ohledu na set.fileOrder. */
+  defaultOrderPaths(set) {
+    const saved = set.fileOrder;
+    try {
+      set.fileOrder = [];
+      return this.resolveFiles(set).map((f) => f.path);
+    } finally {
+      set.fileOrder = saved;
+    }
+  }
+
+  /** Otevře výstupní soubor sady v novém panelu. */
+  async openOutput(set) {
+    const out = (set.output || "").trim();
+    if (!out) { new Notice("Není zadán výstupní soubor."); return; }
+    if (isAbsolutePath(out)) {
+      new Notice("Absolutní cestu otevřete v souborovém systému: " + out);
+      return;
+    }
+    const p = normalizePath(out);
+    const f = this.app.vault.getAbstractFileByPath(p);
+    if (f instanceof TFile) await this.app.workspace.getLeaf(true).openFile(f);
+    else new Notice("Výstupní soubor neexistuje: " + p);
+  }
+
+  async writeVault(outPath, content) {
+    const vault = this.app.vault;
+    const p = normalizePath(outPath);
+    const existing = vault.getAbstractFileByPath(p);
+    if (existing instanceof TFile) {
+      if ((await vault.read(existing)) === content) return false;
+      await vault.modify(existing, content);
+      return true;
+    }
+    if (existing) throw new Error("Výstupní cesta je složka: " + p);
+    const parts = p.split("/");
+    parts.pop();
+    let cur = "";
+    for (const part of parts) {
+      cur = cur ? cur + "/" + part : part;
+      if (!vault.getAbstractFileByPath(cur)) {
+        try { await vault.createFolder(cur); } catch (e) { /* mohla vzniknout mezitím */ }
+      }
+    }
+    await vault.create(p, content);
+    return true;
+  }
+
+  /** Zápis do souboru pomocí Obsidian Vault API – funguje na PC i mobilu. */
+  async writeAbsolute(outPath, content) {
+    const vault = this.app.vault;
+    const p = normalizePath(outPath);
+    if (isAbsolutePath(p)) {
+      throw new Error("Absolutní cesty mimo vault nejsou podporovány na mobilu. Použijte cestu relativní k vaultu (např. Sloučeno/Projekt.md).");
+    }
+    const existing = vault.getAbstractFileByPath(p);
+    if (existing instanceof TFile) {
+      if ((await vault.read(existing)) === content) return false;
+      await vault.modify(existing, content);
+      return true;
+    }
+    if (existing) throw new Error("Výstupní cesta je složka: " + p);
+    const parts = p.split("/");
+    parts.pop();
+    let cur = "";
+    for (const part of parts) {
+      cur = cur ? cur + "/" + part : part;
+      if (!vault.getAbstractFileByPath(cur)) {
+        try { await vault.createFolder(cur); } catch (e) { /* mohla vzniknout mezitím */ }
+      }
+    }
+    await vault.create(p, content);
+    return true;
+  }
+
+  // ---- stav --------------------------------------------------------------
+  statusText(set) {
+    const rt = this.rt.get(set.id);
+    if (!rt || !rt.time) return "Zatím nesloučeno v této relaci.";
+    if (rt.error) return "Chyba: " + rt.error;
+    const t = new Date(rt.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return "Naposledy " + t + " · " + rt.count + " poznámek · " + Math.max(1, Math.round(rt.bytes / 1024)) + " kB" +
+      (rt.changed ? "" : " (beze změny)");
+  }
+
+  updateStatusBar() {
+    if (!this.statusBarEl) return;
+    if (!this.settings.showStatusBar) { this.statusBarEl.setText(""); return; }
+    const states = [...this.rt.values()].filter((r) => r.time);
+    const busy = [...this.rt.values()].some((r) => r.busy);
+    if (busy) { this.statusBarEl.setText("Sborník: slučuje se…"); return; }
+    if (!states.length) { this.statusBarEl.setText(""); return; }
+    const err = states.some((r) => r.error);
+    const last = Math.max(...states.map((r) => r.time));
+    const t = new Date(last).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    this.statusBarEl.setText(err ? "Sborník: chyba sloučení" : "Sborník: sloučeno " + t);
+  }
+};
+
+// ┌─────────────────────────────────────────────────────────────────────┐
+//  Nastavení                                                            │
+// └─────────────────────────────────────────────────────────────────────┘
+
+class MergeSettingTab extends PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+    this.statusSettings = new Map();
+    this.isOpen = false;
+  }
+
+  hide() { this.isOpen = false; }
+
+  refreshIfOpen() {
+    if (!this.isOpen) return;
+    const y = this.containerEl.scrollTop;
+    this.display();
+    this.containerEl.scrollTop = y;
+  }
+
+  refreshStatus(set) {
+    const st = this.statusSettings.get(set.id);
+    if (st) st.setDesc(this.plugin.statusText(set));
+  }
+
+  display() {
+    this.isOpen = true;
+    const { containerEl } = this;
+    const p = this.plugin;
+    const s = p.settings;
+    containerEl.empty();
+    this.statusSettings.clear();
+
+    new Setting(containerEl).setName("Obecné").setHeading();
+
+    new Setting(containerEl)
+      .setName("Prodleva po poslední změně")
+      .setDesc("Jak dlouho po dopsání čekat, než se sady přegenerují (sekundy). Delší prodleva = méně práce na pozadí.")
+      .addSlider((sl) => sl.setLimits(1, 30, 1).setValue(s.debounceSeconds).setDynamicTooltip()
+        .onChange((v) => { s.debounceSeconds = v; p.requestSave(); }));
+
+    new Setting(containerEl)
+      .setName("Sloučit po startu Obsidianu")
+      .setDesc("Kontrolní sloučení, kdyby se soubory změnily, když Obsidian neběžel (např. synchronizací z mobilu).")
+      .addToggle((t) => t.setValue(s.mergeOnStartup).onChange((v) => { s.mergeOnStartup = v; p.requestSave(); }));
+
+    new Setting(containerEl)
+      .setName("Ukazovat stav ve stavovém řádku")
+      .addToggle((t) => t.setValue(s.showStatusBar).onChange((v) => { s.showStatusBar = v; p.requestSave(); p.updateStatusBar(); }));
+
+    new Setting(containerEl)
+      .setName("Sady")
+      .setDesc("Každá sada = výběr složek a poznámek → jeden sloučený soubor. Zdroj můžete přidat i pravým tlačítkem na složku nebo poznámku v seznamu souborů. Panel se otevře pásovou ikonou nebo příkazem „Otevřít panel Sborníku“.")
+      .setHeading()
+      .addButton((b) => b.setButtonText("+ Nová sada").setCta().onClick(() => {
+        s.sets.push(newSet());
+        p.requestSave();
+        this.refreshIfOpen();
+        if (p.sidebarView) p.sidebarView.render();
+      }));
+
+    if (!s.sets.length) {
+      containerEl.createEl("p", { text: "Zatím žádná sada. Klikněte na „+ Nová sada“.", cls: "setting-item-description" });
+    }
+    for (const set of s.sets) this.renderSet(containerEl, set);
+  }
+
+  renderSet(parent, set) {
+    const p = this.plugin;
+    const box = parent.createDiv({ cls: "nlm-set" });
+    const rerender = () => this.refreshIfOpen();
+    const changed = () => { p.requestSave(); p.scheduleSet(set); };
+
+    new Setting(box)
+      .setName("Název sady")
+      .addText((t) => t.setValue(set.name).onChange((v) => { set.name = v; p.requestSave(); if (p.sidebarView) p.sidebarView.render(); }))
+      .addToggle((t) => t.setTooltip("Zapnout sledování a slučování").setValue(set.enabled)
+        .onChange((v) => { set.enabled = v; changed(); }))
+      .addButton((b) => b.setButtonText("Sloučit teď").onClick(async () => { await p.runSet(set, true); }))
+      .addExtraButton((b) => b.setIcon("trash").setTooltip("Smazat sadu").onClick(() => {
+        new ConfirmModal(p.app, "Smazat sadu „" + set.name + "“? Sloučený soubor zůstane na disku.", "Smazat", () => {
+          p.settings.sets = p.settings.sets.filter((x) => x.id !== set.id);
+          clearTimeout(p.timers.get(set.id));
+          p.requestSave();
+          rerender();
+          if (p.sidebarView) p.sidebarView.render();
+        }).open();
+      }));
+
+    // --- zdroje
+    new Setting(box)
+      .setName("Co sloučit")
+      .setDesc("Složky a poznámky v tomto pořadí. Soubory uvnitř složky se řadí podle názvu.")
+      .setClass("nlm-subhead");
+    set.sources.forEach((_, i) => this.renderPathRow(box, set, set.sources, i, true, rerender, changed));
+    this.renderAddRow(box, set.sources, changed, rerender);
+
+    // --- pořadí výsledných souborů
+    const resolvedCount = p.resolveFiles(set).length;
+    new Setting(box)
+      .setName("Pořadí souborů")
+      .setDesc(resolvedCount + " souborů ve výstupu. Přerovnání probíhá v samostatném okně (drag & drop nebo šipky)." +
+        (Array.isArray(set.fileOrder) && set.fileOrder.length ? " · ruční pořadí aktivní" : ""))
+      .addButton((b) => b.setButtonText("Přerovnat…").onClick(() => {
+        new OrderModal(p.app, p, set, () => { changed(); rerender(); }).open();
+      }))
+      .addButton((b) => b.setButtonText("Náhled").onClick(() => {
+        new PreviewModal(p.app, p, set).open();
+      }))
+      .addExtraButton((b) => b.setIcon("rotate-ccw").setTooltip("Obnovit abecední pořadí").onClick(() => {
+        set.fileOrder = [];
+        changed();
+        rerender();
+      }));
+
+    // --- vyloučené
+    const det = box.createEl("details", { cls: "nlm-details" });
+    det.createEl("summary", { text: "Vyloučit (" + set.excludes.length + ")" });
+    set.excludes.forEach((_, i) => this.renderPathRow(det, set, set.excludes, i, false, rerender, changed));
+    this.renderAddRow(det, set.excludes, changed, rerender);
+    if (set.excludes.length) det.open = true;
+
+    // --- výstup s pohodlným výběrem cesty
+    const outSet = new Setting(box)
+      .setName("Výstupní soubor")
+      .setDesc("Cesta ve vaultu (např. Sloučeno/Projekt.md), nebo absolutní cesta mimo vault (např. ~/Google Drive/Sborník/Projekt.md; jen v počítači). Koncovka .md se doplní automaticky.");
+    outSet.addText((t) => {
+      t.setPlaceholder("Sloučeno/Projekt.md").setValue(set.output).onChange((v) => {
+        let val = v.trim();
+        if (val && !isAbsolutePath(val)) val = ensureMd(val);
+        set.output = val;
+        t.setValue(val);
+        p.requestSave();
+        refreshOutputInfo();
+      });
+      t.inputEl.addEventListener("blur", () => p.scheduleSet(set));
+      t.inputEl.style.width = "55%";
+    });
+    outSet.addButton((b) => b.setButtonText("Vybrat složku").onClick(() => {
+      p.pickPath("folder", (folderPath) => {
+        const name = sanitizeName(set.name || "Sada");
+        set.output = ensureMd(normalizePath(folderPath + "/" + name + ".md"));
+        t.setValue(set.output);
+        p.requestSave();
+        this.refreshIfOpen();
+        refreshOutputInfo();
+      });
+    }));
+    outSet.addButton((b) => b.setButtonText("Vybrat soubor").onClick(() => {
+      p.pickPath("file", (filePath) => {
+        set.output = ensureMd(normalizePath(filePath));
+        t.setValue(set.output);
+        p.requestSave();
+        this.refreshIfOpen();
+        refreshOutputInfo();
+      });
+    }));
+    outSet.addButton((b) => b.setButtonText("Otevřít výstup").onClick(async () => {
+      const out = set.output.trim();
+      if (!out) { new Notice("Není zadán výstupní soubor."); return; }
+      const p2 = normalizePath(out);
+      const f = p.app.vault.getAbstractFileByPath(p2);
+      if (f instanceof TFile) {
+        await p.app.workspace.getLeaf(true).openFile(f);
+      } else {
+        new Notice("Výstupní soubor neexistuje: " + p2);
+      }
+    }));
+
+    const outInfoEl = box.createDiv({ cls: "nlm-output-info" });
+    function refreshOutputInfo() {
+      outInfoEl.empty();
+      const out = set.output.trim();
+      if (!out) {
+        outInfoEl.createEl("span", { text: "⚪ Výstupní soubor není zadán", cls: "nlm-output-empty" });
+        return;
+      }
+      const exists = !!p.app.vault.getAbstractFileByPath(normalizePath(out));
+      const label = exists ? "✅" : "❌";
+      outInfoEl.createEl("span", { text: label + " " + out + (exists ? " (existuje)" : " (neexistuje)"), cls: exists ? "nlm-output-exists" : "nlm-output-missing" });
+    }
+    refreshOutputInfo();
+
+    // --- volby
+    new Setting(box)
+      .setName("YAML hlavičky")
+      .setDesc("Nezmazat, ale posbírat ze všech poznámek a slepit do jedné společné hlavičky nahoru v sloučeném souboru.")
+      .addDropdown((d) => d
+        .addOption("all", "Použít YAML z každé poznámky (sjednotit nahoru)")
+        .addOption("first", "Použít jen YAML z první poznámky")
+        .setValue(set.yaml).onChange((v) => { set.yaml = v; changed(); }));
+
+    new Setting(box)
+      .setName("Nadpis před poznámkou")
+      .setDesc("Jeden H1 na poznámku: vlastní H1 z obsahu, jinak název souboru. Nikdy duplikát.")
+      .addDropdown((d) => d
+        .addOption("auto", "Název souboru, pokud poznámka nezačíná vlastním H1")
+        .addOption("always", "Vždy název souboru")
+        .addOption("none", "Žádný")
+        .setValue(set.heading).onChange((v) => { set.heading = v; changed(); }));
+
+    new Setting(box)
+      .setName("Oddělovač poznámek")
+      .addDropdown((d) => d
+        .addOption("hr", "Vodorovná čára (---)")
+        .addOption("blank", "Jen prázdný řádek")
+        .setValue(set.separator).onChange((v) => { set.separator = v; changed(); }));
+
+    new Setting(box)
+      .setName("Zahrnout podsložky")
+      .addToggle((t) => t.setValue(set.recursive).onChange((v) => { set.recursive = v; changed(); }));
+
+    const st = new Setting(box).setName("Stav").setClass("nlm-status").setDesc(p.statusText(set));
+    this.statusSettings.set(set.id, st);
+  }
+
+  renderPathRow(parent, set, list, i, reorder, rerender, changed) {
+    const item = list[i];
+    const label = item.path === "/" ? "/ (celý vault)" : item.path;
+    const row = new Setting(parent)
+      .setClass("nlm-row")
+      .setName((item.type === "folder" ? "📁 " : "📄 ") + label)
+      .setDesc(this.plugin.pathExists(item) ? "" : "⚠ Tato cesta ve vaultu neexistuje");
+    if (reorder) {
+      row.addExtraButton((b) => b.setIcon("arrow-up").setTooltip("Výš").setDisabled(i === 0).onClick(() => {
+        [list[i - 1], list[i]] = [list[i], list[i - 1]]; changed(); rerender();
+      }));
+      row.addExtraButton((b) => b.setIcon("arrow-down").setTooltip("Níž").setDisabled(i === list.length - 1).onClick(() => {
+        [list[i + 1], list[i]] = [list[i], list[i + 1]]; changed(); rerender();
+      }));
+    }
+    row.addExtraButton((b) => b.setIcon("x").setTooltip("Odebrat").onClick(() => {
+      list.splice(i, 1); changed(); rerender();
+    }));
+  }
+
+  renderAddRow(parent, list, changed, rerender) {
+    const add = (type) => this.plugin.pickPath(type, (path) => {
+      if (!list.some((x) => x.type === type && x.path === path)) list.push({ type, path });
+      changed();
+      rerender();
+    });
+    new Setting(parent)
+      .addButton((b) => b.setButtonText("+ Složka").onClick(() => add("folder")))
+      .addButton((b) => b.setButtonText("+ Poznámka").onClick(() => add("file")));
+  }
+}

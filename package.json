@@ -1,6 +1,6 @@
 {
   "name": "sbornik",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Sloučí vybrané složky a poznámky do jednoho souboru, sjednotí YAML hlavičky a udržuje výstup aktuální. Funguje na PC i mobilu (Obsidian mobile).",
   "main": "main.js",
   "scripts": {
