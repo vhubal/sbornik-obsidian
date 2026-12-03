@@ -222,18 +222,17 @@ function removeFirstHeading(text, marker) {
   return lines.join("\n");
 }
 
-/** Jeden H1 na poznámku: název souboru. Všechny ostatní nadpisy se posunou o jednu úroveň níž. Nikdy duplikát. */
+/** Jeden H1 na poznámku: název souboru. Pokud tělo už obsahuje H1, ponecháme ho. Jinak přidáme název souboru a ostatní nadpisy posuneme o jednu úroveň níž. Nikdy duplikát. */
 function buildSection(basename, body, heading) {
   const hasOwnH1 = /^#\s/m.test(body);
-  const addTitle = heading === "always" || (heading === "auto" && !hasOwnH1);
+  const addTitle = (heading === "always" || heading === "auto") && !hasOwnH1;
   if (heading === "none") return body;
-  let processed = shiftHeadingsDown(body);
   if (addTitle) {
-    // původní H1 se po posunu stal ## – odstraníme ho, aby nebyl duplikát s názvem souboru
-    processed = removeFirstHeading(processed, "##");
+    // Přidáme nový H1 (název souboru) → všechny ostatní nadpisy v těle posuneme o jednu úroveň níž.
+    const processed = shiftHeadingsDown(body);
     return "# " + basename + "\n\n" + processed.replace(/^\n+/, "");
   }
-  return processed;
+  return body;
 }
 
 // ┌─────────────────────────────────────────────────────────────────────┐
@@ -777,8 +776,11 @@ module.exports = class SbornikPlugin extends Plugin {
     this.render();
   }
 
-  openSidebar() {
-    this.app.workspace.getLeaf(true).setViewState({ type: VIEW_TYPE, state: {} });
+  async openSidebar() {
+    // Open in right sidebar instead of creating a new tab
+    const leaf = this.app.workspace.getRightLeaf(false);
+    await leaf.setViewState({ type: VIEW_TYPE, active: true });
+    this.app.workspace.revealLeaf(leaf);
   }
 
   // ---- indikátor ve file exploreru --------------------------------------
