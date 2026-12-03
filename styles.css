@@ -77,65 +77,64 @@
 }
 
 /* ──────────────────────────────────────────────────
-   Nastavení sady – collapsible <details> (stejný vzhled jako v sidebaru)
+   Karta sady v nastavení (stejný vzhled jako v bočním panelu)
    ────────────────────────────────────────────────── */
-details.nlm-set {
+.nlm-set-card {
   border: 1px solid var(--background-modifier-border);
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 0;
-  margin: 0 0 20px;
+  margin: 0 0 14px;
   background: var(--background-secondary);
   overflow: hidden;
-  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s, transform 0.2s;
-  position: relative;
+  transition: border-color 0.15s, background 0.15s;
 }
-details.nlm-set::before {
+.nlm-set-card:hover { border-color: var(--background-modifier-border-hover); }
+.nlm-set-card.is-disabled { opacity: 0.55; }
+.nlm-set-card.is-busy { border-color: var(--text-accent); }
+
+/* Akcentní levý border podle stavu */
+.nlm-set-card::before {
   content: "";
   position: absolute;
   top: 0; bottom: 0; left: 0;
   width: 3px;
-  border-radius: 3px 0 0 3px;
+  border-radius: 8px 0 0 8px;
   background: var(--interactive-accent);
   opacity: 0.2;
   transition: opacity 0.2s, background 0.2s, width 0.2s;
 }
-details.nlm-set.nlm-set--enabled::before {
+.nlm-set-card.is-disabled::before {
+  background: var(--text-faint);
+  opacity: 0.4;
+}
+.nlm-set-card:not(.is-disabled)::before {
   background: var(--text-success, var(--color-green));
   opacity: 0.8;
   width: 4px;
 }
-details.nlm-set.nlm-set--disabled::before {
-  background: var(--text-faint);
-  opacity: 0.4;
-}
-details.nlm-set[open] {
-  border-color: var(--background-modifier-border-hover);
-  box-shadow: 0 4px 16px rgba(0,0,0,0.08);
-}
 
-/* Záhlaví sady – ikona, název, stav, počítadlo */
-.nlm-set-header {
+/* Hlavička karty sady */
+.nlm-set-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 18px;
+  padding: 10px 14px;
   background: var(--background-primary);
   border-bottom: 1px solid var(--background-modifier-border);
-  cursor: pointer;
   user-select: none;
-  gap: 10px;
+  gap: 8px;
 }
-.nlm-set-header:hover {
+.nlm-set-head:hover {
   background: var(--background-modifier-hover);
 }
 .nlm-set-icon {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: 10px;
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -157,12 +156,6 @@ details.nlm-set[open] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.nlm-set-status {
-  font-size: var(--font-ui-smaller);
-  color: var(--text-muted);
-  margin-left: 6px;
-  white-space: nowrap;
-}
 .nlm-set-stats {
   font-size: var(--font-ui-smaller);
   color: var(--text-faint);
@@ -172,66 +165,68 @@ details.nlm-set[open] {
   border-left: 1px solid var(--background-modifier-border);
 }
 
-/* Animace obsahu při otevření/zavření */
-.nlm-set > *:not(summary) {
-  animation: nlm-slide-down 0.22s cubic-bezier(0.4, 0, 0.2, 1);
-}
-@keyframes nlm-slide-down {
-  from { opacity: 0; transform: translateY(-6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-/* Chevron rotace při otevření/zavření */
-details.nlm-set summary::-webkit-details-marker {
-  display: none;
-}
-details.nlm-set summary::after {
-  content: "⌄";
-  font-size: var(--font-ui-smaller);
-  color: var(--text-faint);
-  margin-left: auto;
-  transition: transform 0.2s ease;
-}
-details.nlm-set[open] summary::after {
-  content: "⌃";
-  transform: rotate(180deg);
-}
-
-/* Vnořené detaily (Vyloučit) */
-.nlm-set .nlm-details {
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
-  margin: 8px 18px;
-  padding: 0;
-  background: var(--background-primary);
-}
-.nlm-set .nlm-details summary {
-  padding: 8px 14px;
+/* Sekční nadpisy v kartě sady */
+.nlm-set-card .nlm-subhead {
+  border-top: 1px solid var(--background-modifier-border);
+  margin-top: 10px;
+  padding-top: 8px;
   font-size: var(--font-ui-smaller);
   font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
   color: var(--text-muted);
-  cursor: pointer;
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  gap: 6px;
 }
-.nlm-set .nlm-details summary:hover {
-  background: var(--background-modifier-hover);
-}
-.nlm-set .nlm-details > *:not(summary) {
-  animation: nlm-slide-down 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+.nlm-set-card .nlm-subhead::before {
+  content: "";
+  width: 3px;
+  height: 12px;
+  background: var(--interactive-accent);
+  border-radius: 2px;
 }
 
-/* ──────────────────────────────────────────────────
-   Legacy .nlm-set div (fallback)
-   ────────────────────────────────────────────────── */
-.nlm-set:not(details) {
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 10px;
-  padding: 0;
-  margin: 0 0 20px;
-  background: var(--background-secondary);
+/* Řádky cest v kartě sady */
+.nlm-set-card .nlm-row {
+  padding: 6px 0;
+  border-top: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
+.nlm-set-card .nlm-row .setting-item-name {
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 0;
+}
+.nlm-set-card .nlm-row .setting-item-description {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Výstupní soubor – info box v kartě */
+.nlm-set-card .nlm-output-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  font-size: var(--font-ui-smaller);
+  font-family: var(--font-monospace);
+  overflow-wrap: anywhere;
+}
+.nlm-output-exists { color: var(--text-success); }
+.nlm-output-missing { color: var(--text-error); }
+.nlm-output-empty { color: var(--text-faint); }
 
 /* Řádky cest */
 .nlm-row {

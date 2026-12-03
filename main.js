@@ -1474,67 +1474,73 @@ class MergeSettingTab extends PluginSettingTab {
 
   renderSet(parent, set) {
     const p = this.plugin;
-    // Vytvořit <details> shrnutí pro každou sadu → sbalitelné a clear visual boundary
-    const det = parent.createEl("details", { cls: "nlm-set nlm-details" + (set.enabled ? " nlm-set--enabled" : " nlm-set--disabled") });
-    det.open = set.enabled; // výchozí stav: zapnuté pokud je enabled
+    const rt = this.plugin.rt.get(set.id);
+    const busy = !!(rt && rt.busy);
+    const count = rt && rt.count != null ? rt.count : null;
 
-    // summary zobrazí ikonu stavu, název, stav a počítadlo
-    const summary = det.createEl("summary", { cls: "nlm-set-header" });
-    const iconEl = summary.createEl("span", { cls: "nlm-set-icon" });
+    // Karta sady – stejný vizuál jako v bočním panelu (nlm-card)
+    const card = parent.createEl("div", { cls: "nlm-set-card" + (set.enabled ? "" : " is-disabled") + (busy ? " is-busy" : "") });
+
+    // Hlavička: přepínač + název + akce
+    const head = card.createEl("div", { cls: "nlm-set-head" });
+    const toggle = head.createEl("input", { type: "checkbox", cls: "nlm-set-toggle" });
+    toggle.checked = set.enabled;
+    toggle.setAttribute("title", set.enabled ? "Sada je zapnutá" : "Sada je vypnutá");
+    toggle.addEventListener("change", () => {
+      set.enabled = toggle.checked;
+      p.requestSave();
+      p.scheduleSet(set);
+      rerender();
+      if (p.sidebarView) p.sidebarView.render();
+    });
+
+    // Název sady
+    const nameEl = head.createEl("span", { text: set.name, cls: "nlm-set-name" });
+    nameEl.title = set.name;
+
+    // Ikona stavu + počítadlo
+    const iconEl = head.createEl("span", { cls: "nlm-set-icon" });
     iconEl.textContent = set.enabled ? "✓" : "○";
     iconEl.style.color = set.enabled ? "var(--text-success, var(--color-green))" : "var(--text-faint)";
-    iconEl.style.fontSize = "var(--font-ui-small)";
-    iconEl.style.marginRight = "8px";
-    summary.createEl("span", { text: set.name, cls: "nlm-set-name" });
-    const statusEl = summary.createEl("span", { cls: "nlm-set-status" });
-    if (set.enabled) statusEl.textContent = " • zapnuto";
-    else statusEl.textContent = " • vypnuto";
-    const statsEl = summary.createEl("span", { cls: "nlm-set-stats" });
+    iconEl.style.fontSize = "11px";
+    iconEl.style.marginLeft = "8px";
+
+    const statsEl = head.createEl("span", { cls: "nlm-set-stats" });
     statsEl.textContent = set.sources.length + " zdroj" + (set.sources.length === 1 ? "" : "e") + (set.excludes.length ? " · " + set.excludes.length + " vyl." : "");
 
-    /** Aktualizuje vizuální stav sady (ikona, text, třída) po změně enabled. */
-    const refreshSetState = () => {
-      iconEl.textContent = set.enabled ? "✓" : "○";
-      iconEl.style.color = set.enabled ? "var(--text-success, var(--color-green))" : "var(--text-faint)";
-      statusEl.textContent = set.enabled ? " • zapnuto" : " • vypnuto";
-      det.className = "nlm-set nlm-details" + (set.enabled ? " nlm-set--enabled" : " nlm-set--disabled");
-      det.open = set.enabled;
-    };
+    // Smazat sadu
+    head.createEl("button", {
+      cls: "mod-warning",
+      text: "×",
+      title: "Smazat sadu „" + set.name + "“"
+    }).addEventListener("click", () => {
+      new ConfirmModal(p.app, "Smazat sadu „" + set.name + "“? Sloučený soubor zůstane na disku.", "Smazat", () => {
+        p.settings.sets = p.settings.sets.filter((x) => x.id !== set.id);
+        clearTimeout(p.timers.get(set.id));
+        p.requestSave();
+        rerender();
+        if (p.sidebarView) p.sidebarView.render();
+      }).open();
+    });
 
     const rerender = () => this.refreshIfOpen();
     const changed = () => { p.requestSave(); p.scheduleSet(set); };
 
-    // --- Název sady + toggle zapnuto/vypnuto + smazat sadu
-    new Setting(det)
-      .setName("")
-      .addText((t) => t.setValue(set.name).onChange((v) => { set.name = v; p.requestSave(); if (p.sidebarView) p.sidebarView.render(); }))
-      .addToggle((t) => t.setTooltip("Zapnout nebo vypnout sledování a slučování této sady").setValue(set.enabled)
-        .onChange((v) => { set.enabled = v; changed(); refreshSetState(); rerender(); })
-      )
-      .addExtraButton((b) => b.setIcon("trash").setTooltip("Smazat sadu").onClick(() => {
-        new ConfirmModal(p.app, "Smazat sadu „" + set.name + "“? Sloučený soubor zůstane na disku.", "Smazat", () => {
-          p.settings.sets = p.settings.sets.filter((x) => x.id !== set.id);
-          clearTimeout(p.timers.get(set.id));
-          p.requestSave();
-          rerender();
-          if (p.sidebarView) p.sidebarView.render();
-        }).open();
-      }));
-
     // --- zdroje
-    new Setting(det)
+    new Setting(card)
       .setName("Co sloučit")
-      .setDesc("Složky a poznámky v tomto pořadí. Soubory uvnitř složky se řadí abecedně podle názvu.")
+      .setDesc("Složky a poznámky v tomto pořadí. Soubory uvnitř složky se řadí abecedně.")
       .setClass("nlm-subhead");
-    set.sources.forEach((_, i) => this.renderPathRow(det, set, set.sources, i, true, rerender, changed));
-    this.renderAddRow(det, set.sources, changed, rerender);
+    set.sources.forEach((_, i) => this.renderPathRow(card, set, set.sources, i, true, rerender, changed));
+    this.renderAddRow(card, set.sources, changed, rerender);
 
     // --- pořadí výsledných souborů
     const resolvedCount = p.resolveFiles(set).length;
-    new Setting(det)
+    const orderSet = new Setting(card)
       .setName("Pořadí souborů")
-      .setDesc(resolvedCount + " souborů bude ve výstupu. Přerovnejte je v samostatném okně (přetáhnutím nebo šipkami)." +
-        (Array.isArray(set.fileOrder) && set.fileOrder.length ? " · ruční pořadí je aktivní" : ""))
+      .setDesc(resolvedCount + " souborů bude ve výstupu. Přerovnejte je v samostatném okně.")
+      .setClass("nlm-subhead");
+    orderSet
       .addButton((b) => b.setButtonText("Přerovnat…").onClick(() => {
         new OrderModal(p.app, p, set, () => { changed(); rerender(); }).open();
       }))
@@ -1546,19 +1552,23 @@ class MergeSettingTab extends PluginSettingTab {
         changed();
         rerender();
       }));
+    if (Array.isArray(set.fileOrder) && set.fileOrder.length) {
+      orderSet.addExtraButton((b) => b.setButtonText("Ruční").setTooltip("Ruční pořadí je aktivní").setDisabled(true));
+    }
 
     // --- vyloučené
-    const detEx = det.createEl("details", { cls: "nlm-details" });
-    detEx.createEl("summary", { text: "Vyloučit (" + set.excludes.length + ")" });
-    set.excludes.forEach((_, i) => this.renderPathRow(detEx, set, set.excludes, i, false, rerender, changed));
-    this.renderAddRow(detEx, set.excludes, changed, rerender);
-    if (set.excludes.length) detEx.open = true;
+    new Setting(card)
+      .setName("Vyloučit (" + set.excludes.length + ")")
+      .setDesc("Soubory, které se nebudou slučovat.")
+      .setClass("nlm-subhead");
+    set.excludes.forEach((_, i) => this.renderPathRow(card, set, set.excludes, i, false, rerender, changed));
+    this.renderAddRow(card, set.excludes, changed, rerender);
 
     // --- výstupní soubor
-    const outSet = new Setting(det)
+    const outSet = new Setting(card)
       .setName("Výstupní soubor")
-      .setDesc("Cesta k výslednému souboru ve vaultu (např. Sloučeno/projekt.md) nebo absolutní cesta mimo vault (např. ~/Google Drive/Sborník/projekt.md; pouze na počítači). Koncovka .md se doplní automaticky.");
-    const outInfoEl = det.createDiv({ cls: "nlm-output-info" });
+      .setDesc("Cesta k výslednému souboru ve vaultu. Koncovka .md se doplní automaticky.");
+    const outInfoEl = card.createDiv({ cls: "nlm-output-info" });
     function refreshOutputInfo() {
       outInfoEl.empty();
       const out = set.output.trim();
@@ -1615,37 +1625,38 @@ class MergeSettingTab extends PluginSettingTab {
     }));
 
     // --- volby
-    new Setting(det)
+    new Setting(card)
       .setName("YAML hlavičky")
-      .setDesc("Z všech poznámek se posbírají YAML vlastnosti a slepí do jedné společné hlavičky na začátek sloučeného souboru.")
+      .setDesc("Posbírat YAML z poznámek a slepit do jedné.")
       .addDropdown((d) => d
-        .addOption("all", "Použít YAML z každé poznámky (sjednotit nahoru)")
+        .addOption("all", "Použít YAML z každé poznámky")
         .addOption("first", "Použít jen YAML z první poznámky")
         .setValue(set.yaml).onChange((v) => { set.yaml = v; changed(); }));
 
-    new Setting(det)
+    new Setting(card)
       .setName("Nadpis před poznámkou")
-      .setDesc("Před každou vloženou poznámkou se vloží nadpis H1. Použije se vlastní H1 z obsahu, jinak název souboru. Nikdy se neopakuje.")
+      .setDesc("Před každou poznámkou vložit nadpis H1.")
       .addDropdown((d) => d
         .addOption("auto", "Název souboru, pokud poznámka nezačíná vlastním H1")
         .addOption("always", "Vždy název souboru")
         .addOption("none", "Žádný")
         .setValue(set.heading).onChange((v) => { set.heading = v; changed(); }));
 
-    new Setting(det)
+    new Setting(card)
       .setName("Oddělovač poznámek")
-      .setDesc("Co se vloží mezi jednotlivé poznámky ve sloučeném souboru.")
+      .setDesc("Co se vloží mezi jednotlivé poznámky.")
       .addDropdown((d) => d
         .addOption("hr", "Vodorovná čára (---)")
         .addOption("blank", "Jen prázdný řádek")
         .setValue(set.separator).onChange((v) => { set.separator = v; changed(); }));
 
-    new Setting(det)
+    new Setting(card)
       .setName("Zahrnout podsložky")
-      .setDesc("Když je zapnuté, plugin prochází i podsložky vybrané zdrojové složky.")
+      .setDesc("Procházet i podsložky zdrojové složky.")
       .addToggle((t) => t.setValue(set.recursive).onChange((v) => { set.recursive = v; changed(); }));
 
-    const st = new Setting(det).setName("Stav").setClass("nlm-status").setDesc(p.statusText(set));
+    // Stav v bočním panelu
+    const st = new Setting(card).setName("Stav").setClass("nlm-status").setDesc(p.statusText(set));
     this.statusSettings.set(set.id, st);
   }
 
