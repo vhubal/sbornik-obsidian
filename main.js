@@ -173,8 +173,15 @@ function withTitle(yaml, title) {
   if (!title) return yaml;
   const t = needsQuote(title) ? JSON.stringify(title) : title;
   if (!yaml) return "---\ntitle: " + t + "\n---\n";
-  // Use a safe replacement that doesn't treat $ as special
-  return yaml.replace(/^title:.*$/m, "title: " + t).replace(/^---\n/, "---\ntitle: " + t + "\n");
+  // Replace only an existing 'title:' line; if none exists, insert one right after the opening '---'.
+  if (/^title:.*$/m.test(yaml)) {
+    return yaml.replace(/^title:.*$/m, "title: " + t);
+  }
+  if (/^---/.test(yaml)) {
+    return yaml.replace(/^(---)/, "$1\n title: " + t);
+  }
+  // Fallback: prepend a fresh YAML block.
+  return "---\ntitle: " + t + "\n---\n" + yaml;
 }
 
 /** Posune všechny nadpisy o jednu úroveň níž (# -> ##, ## -> ###, atd.). ###### zůstává.
