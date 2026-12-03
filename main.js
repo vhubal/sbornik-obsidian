@@ -1399,37 +1399,40 @@ class MergeSettingTab extends PluginSettingTab {
 
   renderSet(parent, set) {
     const p = this.plugin;
-    const box = parent.createDiv({ cls: "nlm-set" });
+    // Vytvořit <details> shrnutí pro každou sadu → sbalitelné a clear visual boundary
+    const det = parent.createEl("details", { cls: "nlm-set nlm-details" });
+    det.open = set.enabled; // výchozí stav: zapnuté pokud je enabled
+
+    // summary zobrazí název a stav
+    const summary = det.createEl("summary", { cls: "nlm-set-header" });
+    summary.createEl("span", { text: set.name, cls: "nlm-set-name" });
+    const statusEl = summary.createEl("span", { cls: "nlm-set-status" });
+    if (set.enabled) statusEl.textContent = " • zapnuto";
+    else statusEl.textContent = " • vypnuto";
+
     const rerender = () => this.refreshIfOpen();
     const changed = () => { p.requestSave(); p.scheduleSet(set); };
 
-    new Setting(box)
-      .setName("Název sady")
+    // --- Název sady + toggle zapnuto/vypnuto
+    new Setting(det)
+      .setName("")
       .addText((t) => t.setValue(set.name).onChange((v) => { set.name = v; p.requestSave(); if (p.sidebarView) p.sidebarView.render(); }))
       .addToggle((t) => t.setTooltip("Zapnout sledování a slučování").setValue(set.enabled)
-        .onChange((v) => { set.enabled = v; changed(); }))
-      .addButton((b) => b.setButtonText("Sloučit teď").onClick(async () => { await p.runSet(set, true); }))
-      .addExtraButton((b) => b.setIcon("trash").setTooltip("Smazat sadu").onClick(() => {
-        new ConfirmModal(p.app, "Smazat sadu „" + set.name + "“? Sloučený soubor zůstane na disku.", "Smazat", () => {
-          p.settings.sets = p.settings.sets.filter((x) => x.id !== set.id);
-          clearTimeout(p.timers.get(set.id));
-          p.requestSave();
-          rerender();
-          if (p.sidebarView) p.sidebarView.render();
-        }).open();
-      }));
+        .onChange((v) => { set.enabled = v; changed(); })
+        .setTooltipElementInterface?.() // compatibility
+      );
 
     // --- zdroje
-    new Setting(box)
+    new Setting(det)
       .setName("Co sloučit")
       .setDesc("Složky a poznámky v tomto pořadí. Soubory uvnitř složky se řadí podle názvu.")
       .setClass("nlm-subhead");
-    set.sources.forEach((_, i) => this.renderPathRow(box, set, set.sources, i, true, rerender, changed));
-    this.renderAddRow(box, set.sources, changed, rerender);
+    set.sources.forEach((_, i) => this.renderPathRow(det, set, set.sources, i, true, rerender, changed));
+    this.renderAddRow(det, set.sources, changed, rerender);
 
     // --- pořadí výsledných souborů
     const resolvedCount = p.resolveFiles(set).length;
-    new Setting(box)
+    new Setting(det)
       .setName("Pořadí souborů")
       .setDesc(resolvedCount + " souborů ve výstupu. Přerovnání probíhá v samostatném okně (drag & drop nebo šipky)." +
         (Array.isArray(set.fileOrder) && set.fileOrder.length ? " · ruční pořadí aktivní" : ""))
@@ -1446,16 +1449,30 @@ class MergeSettingTab extends PluginSettingTab {
       }));
 
     // --- vyloučené
-    const det = box.createEl("details", { cls: "nlm-details" });
-    det.createEl("summary", { text: "Vyloučit (" + set.excludes.length + ")" });
-    set.excludes.forEach((_, i) => this.renderPathRow(det, set, set.excludes, i, false, rerender, changed));
-    this.renderAddRow(det, set.excludes, changed, rerender);
-    if (set.excludes.length) det.open = true;
+    const detEx = det.createEl("details", { cls: "nlm-details" });
+    detEx.createEl("summary", { text: "Vyloučit (" + set.excludes.length + ")" });
+    set.excludes.forEach((_, i) => this.renderPathRow(detEx, set, set.excludes, i, false, rerender, changed));
+    this.renderAddRow(detEx, set.excludes, changed, rerender);
+    if (set.excludes.length) detEx.open = true;
 
-    // --- výstup s pohodlným výběrem cesty
-    const outSet = new Setting(box)
+    // --- výstupní soubor
+    const outSet = new Setting(det)
       .setName("Výstupní soubor")
       .setDesc("Cesta ve vaultu (např. Sloučeno/Projekt.md), nebo absolutní cesta mimo vault (např. ~/Google Drive/Sborník/Projekt.md; jen v počítači). Koncovka .md se doplní automaticky.");
+    const outInfoEl = det.createDiv({ cls: "nlm-output-info" });
+    function refreshOutputInfo() {
+      outInfoEl.empty();
+      const out = set.output.trim();
+      if (!out) {
+        outInfoEl.createEl("span", { text: "⚪ Výstupní soubor není zadán", cls: "nlm-output-empty" });
+        return;
+      }
+      const exists = !!p.app.vault.getAbstractFileByPath(normalizePath(out));
+      const label = exists ? "✅" : "❌";
+      outInfoEl.createEl("span", { text: label + " " + out + (exists ? " (existuje)" : " (neexistuje)"), cls: exists ? "nlm-output-exists" : "nlm-output-missing" });
+    }
+    refreshOutputInfo();
+
     outSet.addText((t) => {
       t.setPlaceholder("Sloučeno/Projekt.md").setValue(set.output).onChange((v) => {
         let val = v.trim();
@@ -1465,7 +1482,10 @@ class MergeSettingTab extends PluginSettingTab {
         p.requestSave();
         refreshOutputInfo();
       });
-      t.inputEl.addEventListener("blur", () => p.scheduleSet(set));
+      t.inputEl.addEventListener("blur", () => {
+  p.scheduleSet(set);
+  refreshOutputInfo();
+});
       t.inputEl.style.width = "55%";
     });
     outSet.addButton((b) => b.setButtonText("Vybrat složku").onClick(() => {
@@ -1499,22 +1519,8 @@ class MergeSettingTab extends PluginSettingTab {
       }
     }));
 
-    const outInfoEl = box.createDiv({ cls: "nlm-output-info" });
-    function refreshOutputInfo() {
-      outInfoEl.empty();
-      const out = set.output.trim();
-      if (!out) {
-        outInfoEl.createEl("span", { text: "⚪ Výstupní soubor není zadán", cls: "nlm-output-empty" });
-        return;
-      }
-      const exists = !!p.app.vault.getAbstractFileByPath(normalizePath(out));
-      const label = exists ? "✅" : "❌";
-      outInfoEl.createEl("span", { text: label + " " + out + (exists ? " (existuje)" : " (neexistuje)"), cls: exists ? "nlm-output-exists" : "nlm-output-missing" });
-    }
-    refreshOutputInfo();
-
     // --- volby
-    new Setting(box)
+    new Setting(det)
       .setName("YAML hlavičky")
       .setDesc("Nezmazat, ale posbírat ze všech poznámek a slepit do jedné společné hlavičky nahoru v sloučeném souboru.")
       .addDropdown((d) => d
@@ -1522,7 +1528,7 @@ class MergeSettingTab extends PluginSettingTab {
         .addOption("first", "Použít jen YAML z první poznámky")
         .setValue(set.yaml).onChange((v) => { set.yaml = v; changed(); }));
 
-    new Setting(box)
+    new Setting(det)
       .setName("Nadpis před poznámkou")
       .setDesc("Jeden H1 na poznámku: vlastní H1 z obsahu, jinak název souboru. Nikdy duplikát.")
       .addDropdown((d) => d
@@ -1531,18 +1537,18 @@ class MergeSettingTab extends PluginSettingTab {
         .addOption("none", "Žádný")
         .setValue(set.heading).onChange((v) => { set.heading = v; changed(); }));
 
-    new Setting(box)
+    new Setting(det)
       .setName("Oddělovač poznámek")
       .addDropdown((d) => d
         .addOption("hr", "Vodorovná čára (---)")
         .addOption("blank", "Jen prázdný řádek")
         .setValue(set.separator).onChange((v) => { set.separator = v; changed(); }));
 
-    new Setting(box)
+    new Setting(det)
       .setName("Zahrnout podsložky")
       .addToggle((t) => t.setValue(set.recursive).onChange((v) => { set.recursive = v; changed(); }));
 
-    const st = new Setting(box).setName("Stav").setClass("nlm-status").setDesc(p.statusText(set));
+    const st = new Setting(det).setName("Stav").setClass("nlm-status").setDesc(p.statusText(set));
     this.statusSettings.set(set.id, st);
   }
 

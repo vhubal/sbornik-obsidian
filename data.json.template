@@ -1,45 +1,6 @@
 {
-  "sets": [
-    {
-      "id": "2on5y4hf",
-      "name": "MO-ŘMV",
-      "enabled": true,
-      "sources": [
-        {
-          "type": "folder",
-          "path": "20 Areas/01 Studium/03 Maturitní výstupy/03 Řízení motorových vozidel/00 Okruhy/C"
-        }
-      ],
-      "excludes": [
-        {
-          "type": "file",
-          "path": "20 Areas/01 Studium/03 Maturitní výstupy/03 Řízení motorových vozidel/00 Okruhy/C/MO-ŘMV_ANALÝZA – Strategický strom závislostí OÚV C_D.md"
-        }
-      ],
-      "fileOrder": [],
-      "output": "20 Areas/01 Studium/03 Maturitní výstupy/03 Řízení motorových vozidel/00 Okruhy/C/MO-ŘMV.md",
-      "recursive": false,
-      "yaml": "all",
-      "heading": "auto",
-      "separator": "hr"
-    },
-    {
-      "id": "m2x27n2b",
-      "name": "DP-SS-podpůrné",
-      "enabled": true,
-      "sources": [
-        {
-          "type": "folder",
-          "path": "20 Areas/01 Studium/04 Podpůrné poznámky a zdroje/DP/DP-SS"
-        }
-      ],
-      "excludes": [],
-      "fileOrder": [],
-      "output": "",
-      "recursive": true,
-      "yaml": "all",
-      "heading": "auto",
-      "separator": "hr"
-    }
-  ]
+  "debounceSeconds": 3,
+  "mergeOnStartup": true,
+  "showStatusBar": true,
+  "sets": []
 }

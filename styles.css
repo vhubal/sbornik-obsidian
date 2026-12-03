@@ -1,7 +1,78 @@
 /* ──────────────────────────────────────────────────
-   Nastavení sady
+   Nastavení sady – collapsible <details>
    ────────────────────────────────────────────────── */
-.nlm-set {
+details.nlm-set {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  padding: 0;
+  margin: 12px 0 18px;
+  background: var(--background-secondary);
+  overflow: hidden;
+  transition: border-color 0.15s, background 0.15s;
+}
+details.nlm-set[open] {
+  border-color: var(--background-modifier-border-hover);
+}
+
+.nlm-set-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: var(--background-primary);
+  border-bottom: 1px solid var(--background-modifier-border);
+  cursor: pointer;
+  user-select: none;
+}
+.nlm-set-header:hover {
+  background: var(--background-modifier-hover);
+}
+.nlm-set-name {
+  font-weight: 600;
+  font-size: var(--font-ui-medium);
+  color: var(--text-normal);
+}
+.nlm-set-status {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  margin-left: 8px;
+}
+
+/* Animace obsahu při otevření/zavření */
+.nlm-set > *:not(summary) {
+  animation: nlm-slide-down 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+}
+@keyframes nlm-slide-down {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Nested details (Vyloučit) – menší padding */
+.nlm-set .nlm-details {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  margin: 8px 14px;
+  padding: 0;
+  background: var(--background-primary);
+}
+.nlm-set .nlm-details summary {
+  padding: 8px 12px;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.nlm-set .nlm-details summary:hover {
+  background: var(--background-modifier-hover);
+}
+.nlm-set .nlm-details > *:not(summary) {
+  animation: nlm-slide-down 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ──────────────────────────────────────────────────
+   Nastavení sady – legacy .nlm-set div (fallback)
+   ────────────────────────────────────────────────── */
+.nlm-set:not(details) {
   border: 1px solid var(--background-modifier-border);
   border-radius: 8px;
   padding: 4px 14px 10px;
