@@ -306,7 +306,7 @@ details.nlm-set[open] summary::after {
    Boční panel
    ────────────────────────────────────────────────── */
 .nlm-sidebar-header {
-  padding: 16px 16px 4px;
+  padding: 14px 14px 2px;
 }
 .nlm-sidebar-header h2 {
   margin: 0;
@@ -324,20 +324,20 @@ details.nlm-set[open] summary::after {
 
 .nlm-sidebar-bar {
   display: flex;
-  gap: 8px;
-  margin: 0 16px 16px;
+  gap: 6px;
+  margin: 0 14px 12px;
   flex-wrap: wrap;
 }
 .nlm-sidebar-bar button {
-  flex: 1 1 140px;
+  flex: 1 1 130px;
   min-width: 0;
 }
 
 .nlm-sidebar-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 0 16px 20px;
+  gap: 10px;
+  padding: 0 14px 16px;
   min-width: 0;
 }
 
@@ -348,6 +348,142 @@ details.nlm-set[open] summary::after {
   letter-spacing: 0.04em;
 }
 .nlm-count-text { font-weight: 600; }
+
+/* karta sady – sidebar */
+.nlm-card {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+  padding: 10px 12px;
+  min-width: 0;
+  overflow: hidden;
+  transition: border-color 0.15s, background 0.15s;
+}
+.nlm-card:hover { border-color: var(--background-modifier-border-hover); }
+.nlm-card.is-disabled { opacity: 0.55; }
+.nlm-card.is-busy { border-color: var(--text-accent); }
+
+.nlm-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.nlm-card-toggle {
+  transform: scale(0.85);
+  margin: 0;
+  flex: 0 0 auto;
+}
+.nlm-card-name {
+  font-weight: 600;
+  font-size: var(--font-ui-medium);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* výstup: název souboru na prvním řádku, složka na druhém */
+.nlm-card-out {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 4px;
+  margin-top: 6px;
+  min-width: 0;
+  font-size: var(--font-ui-smaller);
+}
+.nlm-card-arrow {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+}
+.nlm-card-file {
+  font-family: var(--font-monospace);
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: calc(100% - 1.2em);
+}
+.nlm-card-dir {
+  flex: 0 0 100%;
+  padding-left: 1.2em;
+  font-family: var(--font-monospace);
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nlm-card-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 6px;
+  font-size: var(--font-ui-smaller);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.nlm-card-status .sbornik-badge {
+  width: 16px;
+  height: 16px;
+  margin-left: 0;
+  border-radius: 4px;
+}
+.nlm-card-status .sbornik-badge svg {
+  width: 11px;
+  height: 11px;
+}
+.nlm-card-status > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* akce: hlavní tlačítko a „Pořadí…“ přes celou šířku, mezi nimi dvojice */
+.nlm-card-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+}
+.nlm-card-actions .nlm-primary,
+.nlm-card-actions button:last-child {
+  grid-column: 1 / -1;
+}
+.nlm-btn-sm {
+  width: 100%;
+  min-width: 0;
+  font-size: var(--font-ui-smaller);
+  padding: 5px 8px;
+  height: auto;
+  line-height: 1.2;
+}
+
+/* ikony v tlačítkách */
+.nlm-sidebar-bar button,
+.nlm-card-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.nlm-sidebar-bar button svg,
+.nlm-card-actions button svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+.nlm-card-actions button:disabled svg {
+  opacity: 0.6;
+}
+.nlm-card-actions button.is-busy svg {
+  opacity: 1;
+  animation: sbornik-spin 0.9s linear infinite;
+}
 
 /* ──────────────────────────────────────────────────
    Modál – široký
