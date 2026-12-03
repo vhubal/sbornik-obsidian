@@ -1,0 +1,14 @@
+# Obsidian plugin data (user-specific)
+data.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+*.swp
+*.swo
+*~
+
+# Node
+node_modules/
