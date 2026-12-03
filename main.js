@@ -1475,8 +1475,13 @@ class MergeSettingTab extends PluginSettingTab {
     const det = parent.createEl("details", { cls: "nlm-set nlm-details" + (set.enabled ? " nlm-set--enabled" : " nlm-set--disabled") });
     det.open = set.enabled; // výchozí stav: zapnuté pokud je enabled
 
-    // summary zobrazí název, stav a počítadlo
+    // summary zobrazí ikonu stavu, název, stav a počítadlo
     const summary = det.createEl("summary", { cls: "nlm-set-header" });
+    const iconEl = summary.createEl("span", { cls: "nlm-set-icon" });
+    iconEl.textContent = set.enabled ? "✓" : "○";
+    iconEl.style.color = set.enabled ? "var(--text-success, var(--color-green))" : "var(--text-faint)";
+    iconEl.style.fontSize = "var(--font-ui-small)";
+    iconEl.style.marginRight = "8px";
     summary.createEl("span", { text: set.name, cls: "nlm-set-name" });
     const statusEl = summary.createEl("span", { cls: "nlm-set-status" });
     if (set.enabled) statusEl.textContent = " • zapnuto";
@@ -1484,16 +1489,34 @@ class MergeSettingTab extends PluginSettingTab {
     const statsEl = summary.createEl("span", { cls: "nlm-set-stats" });
     statsEl.textContent = set.sources.length + " zdroj" + (set.sources.length === 1 ? "" : "e") + (set.excludes.length ? " · " + set.excludes.length + " vyl." : "");
 
+    /** Aktualizuje vizuální stav sady (ikona, text, třída) po změně enabled. */
+    const refreshSetState = () => {
+      iconEl.textContent = set.enabled ? "✓" : "○";
+      iconEl.style.color = set.enabled ? "var(--text-success, var(--color-green))" : "var(--text-faint)";
+      statusEl.textContent = set.enabled ? " • zapnuto" : " • vypnuto";
+      det.className = "nlm-set nlm-details" + (set.enabled ? " nlm-set--enabled" : " nlm-set--disabled");
+      det.open = set.enabled;
+    };
+
     const rerender = () => this.refreshIfOpen();
     const changed = () => { p.requestSave(); p.scheduleSet(set); };
 
-    // --- Název sady + toggle zapnuto/vypnuto
+    // --- Název sady + toggle zapnuto/vypnuto + smazat sadu
     new Setting(det)
       .setName("")
       .addText((t) => t.setValue(set.name).onChange((v) => { set.name = v; p.requestSave(); if (p.sidebarView) p.sidebarView.render(); }))
       .addToggle((t) => t.setTooltip("Zapnout nebo vypnout sledování a slučování této sady").setValue(set.enabled)
-        .onChange((v) => { set.enabled = v; changed(); })
-      );
+        .onChange((v) => { set.enabled = v; changed(); refreshSetState(); rerender(); })
+      )
+      .addExtraButton((b) => b.setIcon("trash").setTooltip("Smazat sadu").onClick(() => {
+        new ConfirmModal(p.app, "Smazat sadu „" + set.name + "“? Sloučený soubor zůstane na disku.", "Smazat", () => {
+          p.settings.sets = p.settings.sets.filter((x) => x.id !== set.id);
+          clearTimeout(p.timers.get(set.id));
+          p.requestSave();
+          rerender();
+          if (p.sidebarView) p.sidebarView.render();
+        }).open();
+      }));
 
     // --- zdroje
     new Setting(det)
@@ -1632,11 +1655,11 @@ class MergeSettingTab extends PluginSettingTab {
       .setDesc(this.plugin.pathExists(item) ? "" : "⚠ Tato cesta ve vaultu neexistuje");
     if (reorder) {
       row.addExtraButton((b) => b.setIcon("arrow-up").setTooltip("Posunout výš").setDisabled(i === 0).onClick(() => {
-      [list[i - 1], list[i]] = [list[i], list[i - 1]]; changed(); rerender();
-    }));
-    row.addExtraButton((b) => b.setIcon("arrow-down").setTooltip("Posunout níž").setDisabled(i === list.length - 1).onClick(() => {
-      [list[i + 1], list[i]] = [list[i], list[i + 1]]; changed(); rerender();
-    }));
+        [list[i - 1], list[i]] = [list[i], list[i - 1]]; changed(); rerender();
+      }));
+      row.addExtraButton((b) => b.setIcon("arrow-down").setTooltip("Posunout níž").setDisabled(i === list.length - 1).onClick(() => {
+        [list[i + 1], list[i]] = [list[i], list[i + 1]]; changed(); rerender();
+      }));
     }
     row.addExtraButton((b) => b.setIcon("x").setTooltip("Odebrat ze sady").onClick(() => {
       list.splice(i, 1); changed(); rerender();
