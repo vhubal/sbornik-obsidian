@@ -1380,28 +1380,65 @@ class MergeSettingTab extends PluginSettingTab {
     containerEl.empty();
     this.statusSettings.clear();
 
-    new Setting(containerEl).setName("Obecné").setHeading();
-
     new Setting(containerEl)
       .setName("Prodleva po poslední změně")
-      .setDesc("Jak dlouho po dopsání čekat, než se sady přegenerují (sekundy). Delší prodleva = méně práce na pozadí.")
+      .setDesc("Jak dlouho počkat po úpravě souboru, než se sady přegenerují (v sekundách). Delší prodleva znamená méně práce na pozadí.")
       .addSlider((sl) => sl.setLimits(1, 30, 1).setValue(s.debounceSeconds).setDynamicTooltip()
         .onChange((v) => { s.debounceSeconds = v; p.requestSave(); }));
 
     new Setting(containerEl)
       .setName("Sloučit po startu Obsidianu")
-      .setDesc("Kontrolní sloučení, kdyby se soubory změnily, když Obsidian neběžel (např. synchronizací z mobilu).")
+      .setDesc("Při spuštění zkontroluje, zda se soubory změnily v době, kdy Obsidian nebyl spuštěn (např. po synchronizaci z mobilu).")
       .addToggle((t) => t.setValue(s.mergeOnStartup).onChange((v) => { s.mergeOnStartup = v; p.requestSave(); }));
 
     new Setting(containerEl)
       .setName("Ukazovat stav ve stavovém řádku")
+      .setDesc("Zobrazí aktuální stav slučování v pravém dolním rohu okna Obsidianu.")
       .addToggle((t) => t.setValue(s.showStatusBar).onChange((v) => { s.showStatusBar = v; p.requestSave(); p.updateStatusBar(); }));
+
+    // ── záloha / obnovení nastavení ──
+    const bakBox = containerEl.createDiv({ cls: "nlm-backup-box" });
+    new Setting(bakBox)
+      .setName("Záloha nastavení")
+      .setDesc("Uložená konfigurace se nachází mimo složku pluginu a přežije jeho reinstalaci přes BRAT.");
+    bakBox.createEl("div", { cls: "nlm-backup-actions" }).createEl("div", { cls: "nlm-backup-btn-group" });
+    const btnGrp = bakBox.querySelector(".nlm-backup-btn-group");
+    new Setting(btnGrp)
+      .addButton((b) => b.setButtonText("Zálohovat nastavení")
+        .setTooltip("Uloží aktuální konfiguraci do .obsidian/sbornik-settings-backup.json")
+        .onClick(async () => {
+          const basePath = p.app.vault.adapter.getBasePath();
+          const dataPath = basePath + "/.obsidian/plugins/sbornik/data.json";
+          const bakPath = basePath + "/.obsidian/sbornik-settings-backup.json";
+          try {
+            const content = await p.app.vault.adapter.read(dataPath);
+            await p.app.vault.adapter.write(bakPath, content);
+            new Notice("Nastavení bylo zazálohováno.", 3000);
+          } catch (e) {
+            new Notice("Záloha selhala: " + e.message, 5000);
+          }
+        }));
+    new Setting(btnGrp)
+      .addButton((b) => b.setButtonText("Obnovit ze zálohy")
+        .setTooltip("Nahradí aktuální konfiguraci ze záložního souboru")
+        .onClick(async () => {
+          const basePath = p.app.vault.adapter.getBasePath();
+          const bakPath = basePath + "/.obsidian/sbornik-settings-backup.json";
+          const dataPath = basePath + "/.obsidian/plugins/sbornik/data.json";
+          try {
+            const content = await p.app.vault.adapter.read(bakPath);
+            await p.app.vault.adapter.write(dataPath, content);
+            new Notice("Nastavení obnoveno ze zálohy. Obnovte stránku nastavení.", 3000);
+          } catch (e) {
+            new Notice("Obnovení selhalo: " + e.message, 5000);
+          }
+        }));
 
     new Setting(containerEl)
       .setName("Sady")
-      .setDesc("Každá sada = výběr složek a poznámek → jeden sloučený soubor. Zdroj můžete přidat i pravým tlačítkem na složku nebo poznámku v seznamu souborů. Panel se otevře pásovou ikonou nebo příkazem „Otevřít panel Sborníku“.")
+      .setDesc("Každá sada sloučí vybrané složky a poznámky do jednoho souboru. Zdroj můžete přidat i pravým kliknutím na složku nebo poznámku v seznamu souborů.")
       .setHeading()
-      .addButton((b) => b.setButtonText("+ Nová sada").setCta().onClick(() => {
+      .addButton((b) => b.setButtonText("Přidat sadu").setCta().onClick(() => {
         s.sets.push(newSet());
         p.requestSave();
         this.refreshIfOpen();
@@ -1436,15 +1473,14 @@ class MergeSettingTab extends PluginSettingTab {
     new Setting(det)
       .setName("")
       .addText((t) => t.setValue(set.name).onChange((v) => { set.name = v; p.requestSave(); if (p.sidebarView) p.sidebarView.render(); }))
-      .addToggle((t) => t.setTooltip("Zapnout sledování a slučování").setValue(set.enabled)
+      .addToggle((t) => t.setTooltip("Zapnout nebo vypnout sledování a slučování této sady").setValue(set.enabled)
         .onChange((v) => { set.enabled = v; changed(); })
-        .setTooltipElementInterface?.() // compatibility
       );
 
     // --- zdroje
     new Setting(det)
       .setName("Co sloučit")
-      .setDesc("Složky a poznámky v tomto pořadí. Soubory uvnitř složky se řadí podle názvu.")
+      .setDesc("Složky a poznámky v tomto pořadí. Soubory uvnitř složky se řadí abecedně podle názvu.")
       .setClass("nlm-subhead");
     set.sources.forEach((_, i) => this.renderPathRow(det, set, set.sources, i, true, rerender, changed));
     this.renderAddRow(det, set.sources, changed, rerender);
@@ -1453,15 +1489,15 @@ class MergeSettingTab extends PluginSettingTab {
     const resolvedCount = p.resolveFiles(set).length;
     new Setting(det)
       .setName("Pořadí souborů")
-      .setDesc(resolvedCount + " souborů ve výstupu. Přerovnání probíhá v samostatném okně (drag & drop nebo šipky)." +
-        (Array.isArray(set.fileOrder) && set.fileOrder.length ? " · ruční pořadí aktivní" : ""))
+      .setDesc(resolvedCount + " souborů bude ve výstupu. Přerovnejte je v samostatném okně (přetáhnutím nebo šipkami)." +
+        (Array.isArray(set.fileOrder) && set.fileOrder.length ? " · ruční pořadí je aktivní" : ""))
       .addButton((b) => b.setButtonText("Přerovnat…").onClick(() => {
         new OrderModal(p.app, p, set, () => { changed(); rerender(); }).open();
       }))
       .addButton((b) => b.setButtonText("Náhled").onClick(() => {
         new PreviewModal(p.app, p, set).open();
       }))
-      .addExtraButton((b) => b.setIcon("rotate-ccw").setTooltip("Obnovit abecední pořadí").onClick(() => {
+      .addExtraButton((b) => b.setIcon("rotate-ccw").setTooltip("Vrátit abecední pořadí").onClick(() => {
         set.fileOrder = [];
         changed();
         rerender();
@@ -1477,7 +1513,7 @@ class MergeSettingTab extends PluginSettingTab {
     // --- výstupní soubor
     const outSet = new Setting(det)
       .setName("Výstupní soubor")
-      .setDesc("Cesta ve vaultu (např. Sloučeno/Projekt.md), nebo absolutní cesta mimo vault (např. ~/Google Drive/Sborník/Projekt.md; jen v počítači). Koncovka .md se doplní automaticky.");
+      .setDesc("Cesta k výslednému souboru ve vaultu (např. Sloučeno/projekt.md) nebo absolutní cesta mimo vault (např. ~/Google Drive/Sborník/projekt.md; pouze na počítači). Koncovka .md se doplní automaticky.");
     const outInfoEl = det.createDiv({ cls: "nlm-output-info" });
     function refreshOutputInfo() {
       outInfoEl.empty();
@@ -1507,7 +1543,7 @@ class MergeSettingTab extends PluginSettingTab {
     });
     outSet.addButton((b) => b.setButtonText("Vybrat složku").onClick(() => {
       p.pickPath("folder", (folderPath) => {
-        const name = sanitizeName(set.name || "Sada");
+        const name = sanitizeName(set.name || "sada");
         set.output = ensureMd(normalizePath(folderPath + "/" + name + ".md"));
         t.setValue(set.output);
         p.requestSave();
@@ -1526,20 +1562,20 @@ class MergeSettingTab extends PluginSettingTab {
     }));
     outSet.addButton((b) => b.setButtonText("Otevřít výstup").onClick(async () => {
       const out = set.output.trim();
-      if (!out) { new Notice("Není zadán výstupní soubor."); return; }
+      if (!out) { new Notice("Není zadán výstupní soubor.", 3000); return; }
       const p2 = normalizePath(out);
       const f = p.app.vault.getAbstractFileByPath(p2);
       if (f instanceof TFile) {
         await p.app.workspace.getLeaf(true).openFile(f);
       } else {
-        new Notice("Výstupní soubor neexistuje: " + p2);
+        new Notice("Výstupní soubor neexistuje: " + p2, 5000);
       }
     }));
 
     // --- volby
     new Setting(det)
       .setName("YAML hlavičky")
-      .setDesc("Nezmazat, ale posbírat ze všech poznámek a slepit do jedné společné hlavičky nahoru v sloučeném souboru.")
+      .setDesc("Z všech poznámek se posbírají YAML vlastnosti a slepí do jedné společné hlavičky na začátek sloučeného souboru.")
       .addDropdown((d) => d
         .addOption("all", "Použít YAML z každé poznámky (sjednotit nahoru)")
         .addOption("first", "Použít jen YAML z první poznámky")
@@ -1547,7 +1583,7 @@ class MergeSettingTab extends PluginSettingTab {
 
     new Setting(det)
       .setName("Nadpis před poznámkou")
-      .setDesc("Jeden H1 na poznámku: vlastní H1 z obsahu, jinak název souboru. Nikdy duplikát.")
+      .setDesc("Před každou vloženou poznámkou se vloží nadpis H1. Použije se vlastní H1 z obsahu, jinak název souboru. Nikdy se neopakuje.")
       .addDropdown((d) => d
         .addOption("auto", "Název souboru, pokud poznámka nezačíná vlastním H1")
         .addOption("always", "Vždy název souboru")
@@ -1556,6 +1592,7 @@ class MergeSettingTab extends PluginSettingTab {
 
     new Setting(det)
       .setName("Oddělovač poznámek")
+      .setDesc("Co se vloží mezi jednotlivé poznámky ve sloučeném souboru.")
       .addDropdown((d) => d
         .addOption("hr", "Vodorovná čára (---)")
         .addOption("blank", "Jen prázdný řádek")
@@ -1563,6 +1600,7 @@ class MergeSettingTab extends PluginSettingTab {
 
     new Setting(det)
       .setName("Zahrnout podsložky")
+      .setDesc("Když je zapnuté, plugin prochází i podsložky vybrané zdrojové složky.")
       .addToggle((t) => t.setValue(set.recursive).onChange((v) => { set.recursive = v; changed(); }));
 
     const st = new Setting(det).setName("Stav").setClass("nlm-status").setDesc(p.statusText(set));
@@ -1577,14 +1615,14 @@ class MergeSettingTab extends PluginSettingTab {
       .setName((item.type === "folder" ? "📁 " : "📄 ") + label)
       .setDesc(this.plugin.pathExists(item) ? "" : "⚠ Tato cesta ve vaultu neexistuje");
     if (reorder) {
-      row.addExtraButton((b) => b.setIcon("arrow-up").setTooltip("Výš").setDisabled(i === 0).onClick(() => {
-        [list[i - 1], list[i]] = [list[i], list[i - 1]]; changed(); rerender();
-      }));
-      row.addExtraButton((b) => b.setIcon("arrow-down").setTooltip("Níž").setDisabled(i === list.length - 1).onClick(() => {
-        [list[i + 1], list[i]] = [list[i], list[i + 1]]; changed(); rerender();
-      }));
+      row.addExtraButton((b) => b.setIcon("arrow-up").setTooltip("Posunout výš").setDisabled(i === 0).onClick(() => {
+      [list[i - 1], list[i]] = [list[i], list[i - 1]]; changed(); rerender();
+    }));
+    row.addExtraButton((b) => b.setIcon("arrow-down").setTooltip("Posunout níž").setDisabled(i === list.length - 1).onClick(() => {
+      [list[i + 1], list[i]] = [list[i], list[i + 1]]; changed(); rerender();
+    }));
     }
-    row.addExtraButton((b) => b.setIcon("x").setTooltip("Odebrat").onClick(() => {
+    row.addExtraButton((b) => b.setIcon("x").setTooltip("Odebrat ze sady").onClick(() => {
       list.splice(i, 1); changed(); rerender();
     }));
   }
