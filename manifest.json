@@ -1,7 +1,7 @@
 {
   "id":"sbornik",
   "name":"Sborník",
-  "version":"0.3.1",
+  "version":"0.3.2",
   "minAppVersion":"1.5.12",
   "description":"Sloučí vybrané složky a poznámky do jednoho souboru, sjednotí YAML hlavičky a udržuje výstup aktuální. Funguje na PC i mobilu (Obsidian mobile).",
   "author":"Lokální plugin",
