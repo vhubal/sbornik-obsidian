@@ -869,20 +869,34 @@ module.exports = class SbornikPlugin extends Plugin {
   // ---- nastavení ---------------------------------------------------------
   async loadSettings() {
     let data = await this.loadData();
+    const basePath = this.app.vault.adapter.getBasePath();
+    const dataPath = basePath + "/.obsidian/plugins/sbornik/data.json";
+    const bakPath = basePath + "/.obsidian/plugins/sbornik/data.json.bak";
+
     if (!data) {
-      // data.json chybí – zkus načíst ze šablony v adresáři pluginu
+      // data.json chybí – zkus zálohu, pak šablonu
       try {
-        const basePath = this.app.vault.adapter.getBasePath();
-        const templatePath = basePath + "/.obsidian/plugins/sbornik/data.json.template";
-        const content = await this.app.vault.adapter.read(templatePath);
-        data = JSON.parse(content);
-        // zkopírovat do data.json, aby se nastavení zachránilo i po restartu
-        const dataPath = basePath + "/.obsidian/plugins/sbornik/data.json";
-        await this.app.vault.adapter.write(dataPath, content);
+        const bakContent = await this.app.vault.adapter.read(bakPath);
+        data = JSON.parse(bakContent);
+        // obnovit data.json ze zálohy
+        await this.app.vault.adapter.write(dataPath, bakContent);
       } catch (e) {
-        data = {};
+        try {
+          const content = await this.app.vault.adapter.read(basePath + "/.obsidian/plugins/sbornik/data.json.template");
+          data = JSON.parse(content);
+          // zkopírovat do data.json, aby se nastavení zachránilo i po restartu
+          await this.app.vault.adapter.write(dataPath, content);
+        } catch (e2) {
+          data = {};
+        }
       }
     }
+    // udržovat zálohu nastavení (přežije smazání data.json při aktualizaci pluginu)
+    try {
+      const content = JSON.stringify(data, null, 2);
+      await this.app.vault.adapter.write(bakPath, content);
+    } catch (e) { /* záloha není kritická */ }
+
     this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
     this.settings.sets = (data.sets || []).map((s) => newSet(s));
     // zajistit .md koncovku u výstupu
@@ -894,6 +908,18 @@ module.exports = class SbornikPlugin extends Plugin {
   requestSave() {
     clearTimeout(this._saveTimer);
     this._saveTimer = setTimeout(() => this.saveData(this.settings), 400);
+  }
+
+  /** Uloží nastavení a vytvoří zálohu data.json.bak pro odolnost proti aktualizacím. */
+  async saveData(data) {
+    await super.saveData(data); // zápis data.json přes základní třídu
+    try {
+      const basePath = this.app.vault.adapter.getBasePath();
+      const bakPath = basePath + "/.obsidian/plugins/sbornik/data.json.bak";
+      await this.app.vault.adapter.write(bakPath, JSON.stringify(data, null, 2));
+    } catch (e) {
+      console.warn("[Sborník] záloha nastavení selhala:", e);
+    }
   }
 
   // ---- výběr cest, sady --------------------------------------------------

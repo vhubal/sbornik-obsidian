@@ -20,6 +20,17 @@ Sloučí vybrané složky a poznámky z vaultu do jednoho souboru, sjednotí YAM
 | `manifest.json` | Manifest (id `sbornik`, název, verze) |
 | `data.json` | Uložená nastavení (sady, cesty, volby) |
 | `README.md` | Tato dokumentace |
+| `data.json.bak` | Záloha nastavení – vytváří se automaticky, uživatelský soubor, není v distribuci |
+
+## Záloha a obnova nastavení
+
+Nastavení (sady, cesty, volby) se ukládají do `data.json` v adresáři pluginu
+`/Users/vash/Library/Mobile Documents/iCloud~md~obsidian/Documents/Smaragd/.obsidian/plugins/sbornik/`.
+
+- `data.json` je v `.gitignore` a **není součástí aktualizace** – aktualizace pluginu přes BRAT ho nechá být, ale pokud by byl smazán (ruční odstranění, reinstalace), plugin ho automaticky obnoví z `data.json.template` (výchozí sada MO-ŘMV) nebo z `data.json.bak` (poslední uložená konfigurace).
+- Záloha `data.json.bak` se zapisuje při každém uložení nastavení.
+- Pokud si chcete nastavení uchovat bezpečně i mimo plugin, zkopírujte si `data.json` (popř. `data.json.bak`) do bezpečné složky (např. `80 Machine/`).
+- Před velkou aktualizací pluginu doporučujeme ruční kopii `data.json` na bezpečné místo.
 
 ## Instalace
 
