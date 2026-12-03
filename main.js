@@ -1464,7 +1464,10 @@ class MergeSettingTab extends PluginSettingTab {
       }));
 
     if (!s.sets.length) {
-      containerEl.createEl("p", { text: "Zatím žádná sada. Klikněte na „+ Nová sada“.", cls: "setting-item-description" });
+      const emptyBox = containerEl.createDiv({ cls: "nlm-empty" });
+      emptyBox.createEl("div", { text: "⌄", cls: "nlm-empty-icon" });
+      emptyBox.createEl("div", { text: "Žádné sady", cls: "nlm-empty-title" });
+      emptyBox.createEl("div", { text: "Klikněte na „Přidat sadu“ pro vytvoření první sady. Můžete také přidat složku nebo poznámku pravým kliknutím v seznamu souborů.", cls: "nlm-empty-text" });
     }
     for (const set of s.sets) this.renderSet(containerEl, set);
   }

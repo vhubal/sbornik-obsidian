@@ -77,7 +77,7 @@
 }
 
 /* ──────────────────────────────────────────────────
-   Nastavení sady – collapsible <details>
+   Nastavení sady – collapsible <details> (stejný vzhled jako v sidebaru)
    ────────────────────────────────────────────────── */
 details.nlm-set {
   border: 1px solid var(--background-modifier-border);
