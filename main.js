@@ -1566,7 +1566,6 @@ class MergeSettingTab extends PluginSettingTab {
         t.setValue(set.output);
         p.requestSave();
         this.refreshIfOpen();
-        refreshOutputInfo();
       });
     }));
     outSet.addButton((b) => b.setButtonText("Vybrat soubor").onClick(() => {
@@ -1575,7 +1574,6 @@ class MergeSettingTab extends PluginSettingTab {
         t.setValue(set.output);
         p.requestSave();
         this.refreshIfOpen();
-        refreshOutputInfo();
       });
     }));
     outSet.addButton((b) => b.setButtonText("Otevřít výstup").onClick(async () => {
