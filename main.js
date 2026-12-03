@@ -1346,7 +1346,24 @@ class MergeSettingTab extends PluginSettingTab {
   refreshIfOpen() {
     if (!this.isOpen) return;
     const y = this.containerEl.scrollTop;
+
+    // Uložit stavy otevřených/zašablených sad před překreslením
+    const openStates = new Map();
+    for (const det of this.containerEl.querySelectorAll("details.nlm-set")) {
+      const nameEl = det.querySelector(".nlm-set-name");
+      if (nameEl) openStates.set(nameEl.textContent, det.open);
+    }
+
     this.display();
+
+    // Obnovit stavy sad po překreslení
+    for (const det of this.containerEl.querySelectorAll("details.nlm-set")) {
+      const nameEl = det.querySelector(".nlm-set-name");
+      if (nameEl && openStates.has(nameEl.textContent)) {
+        det.open = openStates.get(nameEl.textContent);
+      }
+    }
+
     this.containerEl.scrollTop = y;
   }
 
@@ -1483,11 +1500,9 @@ class MergeSettingTab extends PluginSettingTab {
         t.setValue(val);
         p.requestSave();
         refreshOutputInfo();
+        p.scheduleSet(set);
       });
-      t.inputEl.addEventListener("blur", () => {
-  p.scheduleSet(set);
-  refreshOutputInfo();
-});
+      t.inputEl.addEventListener("blur", () => refreshOutputInfo());
       t.inputEl.style.width = "55%";
     });
     outSet.addButton((b) => b.setButtonText("Vybrat složku").onClick(() => {
