@@ -870,9 +870,9 @@ module.exports = class SbornikPlugin extends Plugin {
   async loadSettings() {
     let data = await this.loadData();
     const basePath = this.app.vault.adapter.getBasePath();
-    const dataPath = basePath + "/.obsidian/plugins/sbornik/data.json";
+    const dataPath = normalizePath(basePath + "/.obsidian/plugins/sbornik/data.json");
     // Záloha je mimo plugin složku (v .obsidian/), aby přežila reinstalaci pluginu přes BRAT.
-    const bakPath = basePath + "/.obsidian/sbornik-settings-backup.json";
+    const bakPath = normalizePath(basePath + "/.obsidian/sbornik-settings-backup.json");
 
     if (!data) {
       // data.json chybí – zkus zálohu (mimo plugin složku), pak šablonu
@@ -883,7 +883,7 @@ module.exports = class SbornikPlugin extends Plugin {
         await this.app.vault.adapter.write(dataPath, bakContent);
       } catch (e) {
         try {
-          const content = await this.app.vault.adapter.read(basePath + "/.obsidian/plugins/sbornik/data.json.template");
+          const content = await this.app.vault.adapter.read(normalizePath(basePath + "/.obsidian/plugins/sbornik/data.json.template"));
           data = JSON.parse(content);
           // zkopírovat do data.json, aby se nastavení zachránilo i po restartu
           await this.app.vault.adapter.write(dataPath, content);
@@ -916,7 +916,7 @@ module.exports = class SbornikPlugin extends Plugin {
     await super.saveData(data); // zápis data.json přes základní třídu
     try {
       const basePath = this.app.vault.adapter.getBasePath();
-      const bakPath = basePath + "/.obsidian/sbornik-settings-backup.json";
+      const bakPath = normalizePath(basePath + "/.obsidian/sbornik-settings-backup.json");
       await this.app.vault.adapter.write(bakPath, JSON.stringify(data, null, 2));
     } catch (e) {
       console.warn("[Sborník] záloha nastavení selhala:", e);
@@ -1408,8 +1408,8 @@ class MergeSettingTab extends PluginSettingTab {
         .setTooltip("Uloží aktuální konfiguraci do .obsidian/sbornik-settings-backup.json")
         .onClick(async () => {
           const basePath = p.app.vault.adapter.getBasePath();
-          const dataPath = basePath + "/.obsidian/plugins/sbornik/data.json";
-          const bakPath = basePath + "/.obsidian/sbornik-settings-backup.json";
+          const dataPath = normalizePath(basePath + "/.obsidian/plugins/sbornik/data.json");
+          const bakPath = normalizePath(basePath + "/.obsidian/sbornik-settings-backup.json");
           try {
             const content = await p.app.vault.adapter.read(dataPath);
             await p.app.vault.adapter.write(bakPath, content);
@@ -1423,8 +1423,8 @@ class MergeSettingTab extends PluginSettingTab {
         .setTooltip("Nahradí aktuální konfiguraci ze záložního souboru")
         .onClick(async () => {
           const basePath = p.app.vault.adapter.getBasePath();
-          const bakPath = basePath + "/.obsidian/sbornik-settings-backup.json";
-          const dataPath = basePath + "/.obsidian/plugins/sbornik/data.json";
+          const bakPath = normalizePath(basePath + "/.obsidian/sbornik-settings-backup.json");
+          const dataPath = normalizePath(basePath + "/.obsidian/plugins/sbornik/data.json");
           try {
             const content = await p.app.vault.adapter.read(bakPath);
             await p.app.vault.adapter.write(dataPath, content);
@@ -1438,7 +1438,7 @@ class MergeSettingTab extends PluginSettingTab {
       .setName("Sady")
       .setDesc("Každá sada sloučí vybrané složky a poznámky do jednoho souboru. Zdroj můžete přidat i pravým kliknutím na složku nebo poznámku v seznamu souborů.")
       .setHeading()
-      .addButton((b) => b.setButtonText("Přidat sadu").setCta().onClick(() => {
+      .addButton((b) => b.setButtonText("Přidat sadu").onClick(() => {
         s.sets.push(newSet());
         p.requestSave();
         this.refreshIfOpen();
