@@ -871,10 +871,11 @@ module.exports = class SbornikPlugin extends Plugin {
     let data = await this.loadData();
     const basePath = this.app.vault.adapter.getBasePath();
     const dataPath = basePath + "/.obsidian/plugins/sbornik/data.json";
-    const bakPath = basePath + "/.obsidian/plugins/sbornik/data.json.bak";
+    // Záloha je mimo plugin složku (v .obsidian/), aby přežila reinstalaci pluginu přes BRAT.
+    const bakPath = basePath + "/.obsidian/sbornik-settings-backup.json";
 
     if (!data) {
-      // data.json chybí – zkus zálohu, pak šablonu
+      // data.json chybí – zkus zálohu (mimo plugin složku), pak šablonu
       try {
         const bakContent = await this.app.vault.adapter.read(bakPath);
         data = JSON.parse(bakContent);
@@ -891,7 +892,7 @@ module.exports = class SbornikPlugin extends Plugin {
         }
       }
     }
-    // udržovat zálohu nastavení (přežije smazání data.json při aktualizaci pluginu)
+    // udržovat zálohu nastavení mimo plugin složku (přežije smazání data.json při aktualizaci pluginu)
     try {
       const content = JSON.stringify(data, null, 2);
       await this.app.vault.adapter.write(bakPath, content);
@@ -910,12 +911,12 @@ module.exports = class SbornikPlugin extends Plugin {
     this._saveTimer = setTimeout(() => this.saveData(this.settings), 400);
   }
 
-  /** Uloží nastavení a vytvoří zálohu data.json.bak pro odolnost proti aktualizacím. */
+  /** Uloží nastavení a vytvoří zálohu mimo plugin složku (přežije reinstalaci přes BRAT). */
   async saveData(data) {
     await super.saveData(data); // zápis data.json přes základní třídu
     try {
       const basePath = this.app.vault.adapter.getBasePath();
-      const bakPath = basePath + "/.obsidian/plugins/sbornik/data.json.bak";
+      const bakPath = basePath + "/.obsidian/sbornik-settings-backup.json";
       await this.app.vault.adapter.write(bakPath, JSON.stringify(data, null, 2));
     } catch (e) {
       console.warn("[Sborník] záloha nastavení selhala:", e);

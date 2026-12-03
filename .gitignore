@@ -1,5 +1,6 @@
 # Uživatelská nastavení (nepatří do repo)
 data.json
+data.json.bak
 
 # macOS
 .DS_Store
