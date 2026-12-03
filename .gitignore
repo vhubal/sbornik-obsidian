@@ -1,14 +1,28 @@
-# Obsidian plugin data (user-specific)
+# Uživatelská nastavení (nepatří do repo)
 data.json
 
-# OS
+# macOS
 .DS_Store
-Thumbs.db
+.AppleDouble
+.LSOverride
 
-# Editor
+# Thumbnails
+._*
+
+# Obsidian vault metadata
+.obsidian/workspace.json
+.obsidian/plugins/*/workspace.json
+
+# Node modules
+node_modules/
+npm-debug.log*
+
+# IDE
+.vscode/
+.idea/
 *.swp
 *.swo
-*~
 
-# Node
-node_modules/
+# Temporary
+*.tmp
+*.log

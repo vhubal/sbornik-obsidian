@@ -1,0 +1,35 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Verify syntax
+        run: node --check main.js
+      - name: Create release archive
+        run: |
+          mkdir -p dist
+          cp main.js styles.css manifest.json README.md dist/
+          # data.json is NOT included - user settings
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/main.js
+            dist/styles.css
+            dist/manifest.json
+            dist/README.md
+          generate_release_notes: true
