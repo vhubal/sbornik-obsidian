@@ -22,8 +22,8 @@ jobs:
       - name: Create release archive
         run: |
           mkdir -p dist
-          cp main.js styles.css manifest.json README.md dist/
-          # data.json is NOT included - user settings
+          cp main.js styles.css manifest.json README.md data.json.template dist/
+          # data.json is generated from template at install time (user settings)
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
@@ -32,4 +32,5 @@ jobs:
             dist/styles.css
             dist/manifest.json
             dist/README.md
+            dist/data.json.template
           generate_release_notes: true
