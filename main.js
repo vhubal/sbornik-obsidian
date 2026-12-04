@@ -1441,7 +1441,15 @@ class MergeSettingTab extends PluginSettingTab {
           const dataPath = normalizePath(bp + "/.obsidian/plugins/sbornik/data.json");
           const bakPath = normalizePath(bp + "/.obsidian/sbornik-settings-backup.json");
           try {
-            const content = await p.app.vault.adapter.read(dataPath);
+            let content;
+            try {
+              content = await p.app.vault.adapter.read(dataPath);
+            } catch (e) {
+              // data.json neexistuje – zkusit načíst ze zálohy
+              content = await p.app.vault.adapter.read(bakPath);
+              // obnovit i data.json ze zálohy
+              await p.app.vault.adapter.write(dataPath, content);
+            }
             await p.app.vault.adapter.write(bakPath, content);
             new Notice("Nastavení bylo zazálohováno.", 3000);
           } catch (e) {
