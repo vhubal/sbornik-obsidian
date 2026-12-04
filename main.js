@@ -1606,7 +1606,9 @@ class MergeSettingTab extends PluginSettingTab {
     }
     refreshOutputInfo();
 
+    let outText = null;
     outSet.addText((t) => {
+      outText = t;
       t.setPlaceholder("Sloučeno/Projekt.md").setValue(set.output).onChange((v) => {
         let val = v.trim();
         if (val && !isAbsolutePath(val)) val = ensureMd(val);
@@ -1623,17 +1625,19 @@ class MergeSettingTab extends PluginSettingTab {
       p.pickPath("folder", (folderPath) => {
         const name = sanitizeName(set.name || "sada");
         set.output = ensureMd(normalizePath(folderPath + "/" + name + ".md"));
-        t.setValue(set.output);
+        if (outText) outText.setValue(set.output);
         p.requestSave();
-        this.refreshIfOpen();
+        refreshOutputInfo();
+        p.scheduleSet(set);
       });
     }));
     outSet.addButton((b) => b.setButtonText("Vybrat soubor").onClick(() => {
       p.pickPath("file", (filePath) => {
         set.output = ensureMd(normalizePath(filePath));
-        t.setValue(set.output);
+        if (outText) outText.setValue(set.output);
         p.requestSave();
-        this.refreshIfOpen();
+        refreshOutputInfo();
+        p.scheduleSet(set);
       });
     }));
     outSet.addButton((b) => b.setButtonText("Otevřít výstup").onClick(async () => {

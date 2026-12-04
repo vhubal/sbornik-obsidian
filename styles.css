@@ -167,7 +167,7 @@
 
 /* Řádky cest v kartě sady */
 .nlm-set-card .nlm-row {
-  padding: 6px 0;
+  padding: 6px 14px;
   border-top: none;
   display: flex;
   align-items: center;
@@ -193,7 +193,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 8px 0 12px;
+  margin: 8px 14px 12px;
   padding: 6px 10px;
   border-radius: 6px;
   background: var(--background-primary);
