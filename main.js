@@ -184,11 +184,14 @@ function withTitle(yaml, title) {
   return "---\ntitle: " + t + "\n---\n" + yaml;
 }
 
-/** Posune všechny nadpisy o jednu úroveň níž (# -> ##, ## -> ###, atd.). ###### zůstává.
- * Nadpisy uvnitř kódových bloků (``` / ~~~) se neposouvají. */
-function shiftHeadingsDown(text) {
+/** V každém úseku (poznámce) smí být jen jeden H1 – název poznámky.
+ * Všechny další H1 posune na H2, aby vnořené sekce (např. „Maturitní tahák“)
+ * vypadaly jako podřízené názvu poznámky, ne jako samostatné poznámky.
+ * Nadpisy uvnitř kódových bloků (``` / ~~~) se neupravují. */
+function demoteExtraH1s(text, keepFirstH1) {
   const lines = text.split("\n");
   let fence = null;
+  let kept = false;
   return lines.map((line) => {
     const f = line.match(/^\s{0,3}(`{3,}|~{3,})/);
     if (f) {
@@ -197,7 +200,11 @@ function shiftHeadingsDown(text) {
       return line;
     }
     if (fence) return line;
-    return line.replace(/^(#{1,6})\s/, (m, hashes) => (hashes.length >= 6 ? m : "#" + m));
+    if (/^#\s/.test(line)) {
+      if (keepFirstH1 && !kept) { kept = true; return line; }
+      return line.replace(/^#\s/, "## ");
+    }
+    return line;
   }).join("\n");
 }
 
@@ -222,17 +229,38 @@ function removeFirstHeading(text, marker) {
   return lines.join("\n");
 }
 
-/** Jeden H1 na poznámku: název souboru. Pokud tělo už obsahuje H1, ponecháme ho. Jinak přidáme název souboru a ostatní nadpisy posuneme o jednu úroveň níž. Nikdy duplikát. */
+/** Úroveň prvního nadpisu v textu (1–6), nadpisy v kódových blocích se přeskakují. 0 = žádný nadpis. */
+function firstHeadingLevel(text) {
+  const lines = text.split("\n");
+  let fence = null;
+  for (const line of lines) {
+    const f = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (f) {
+      if (!fence) fence = { ch: f[1][0], len: f[1].length };
+      else if (f[1][0] === fence.ch && f[1].length >= fence.len && /^\s{0,3}[`~]+\s*$/.test(line)) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    const h = line.match(/^(#{1,6})\s/);
+    if (h) return h[1].length;
+  }
+  return 0;
+}
+
+/** Jeden H1 na poznámku ve výstupu: buď první vlastní H1 poznámky (režim auto),
+ *  nebo vždy název souboru (režim always). Všechny další H1 v poznámce se posunou
+ *  na H2, takže hranice mezi jednotlivými poznámkami jsou jasné a vnořené sekce
+ *  nezůstávají na úrovni H1. Režim none: bez úprav. */
 function buildSection(basename, body, heading) {
-  const hasOwnH1 = /^#\s/m.test(body);
-  const addTitle = (heading === "always" || heading === "auto") && !hasOwnH1;
   if (heading === "none") return body;
-  if (addTitle) {
-    // Přidáme nový H1 (název souboru) → všechny ostatní nadpisy v těle posuneme o jednu úroveň níž.
-    const processed = shiftHeadingsDown(body);
+  const ownTitleH1 = firstHeadingLevel(body) === 1;
+  if (heading === "always" || !ownTitleH1) {
+    // Přidáme H1 (název souboru) → všechny H1 v těle posuneme na H2.
+    const processed = demoteExtraH1s(body, false);
     return "# " + basename + "\n\n" + processed.replace(/^\n+/, "");
   }
-  return body;
+  // auto + vlastní H1 jako první nadpis: zůstává názvem poznámky, další H1 → H2
+  return demoteExtraH1s(body, true);
 }
 
 // ┌─────────────────────────────────────────────────────────────────────┐
@@ -628,6 +656,14 @@ class MergeSidebarView extends ItemView {
       else if (e.key === "Escape") { nameInput.value = set.name; nameInput.blur(); }
     });
 
+    // tlačítko sloučit – kompaktní ikona v pravém horním rohu karty
+    const btnMergeHead = head.createEl("button", { cls: "clickable-icon nlm-card-merge" + (busy ? " is-busy" : "") });
+    setIcon(btnMergeHead, busy ? "loader-2" : "play");
+    btnMergeHead.setAttribute("aria-label", busy ? "Slučuje se…" : "Sloučit sadu teď");
+    btnMergeHead.title = busy ? "Slučuje se…" : "Sloučit sadu teď";
+    btnMergeHead.disabled = busy || !set.enabled;
+    btnMergeHead.addEventListener("click", async () => { await this.plugin.runSet(set, true); this.render(); });
+
     const count = rt && rt.count != null ? rt.count : null;
 
     // výstup – název souboru + zkrácená složka (bez RTL hacku)
@@ -666,28 +702,25 @@ class MergeSidebarView extends ItemView {
       status.createEl("span", { text: count != null ? count + " souborů · nesloučeno" : "Zatím nesloučeno", cls: "nlm-muted" });
     }
 
-    // akce
+    // akce – tři kompaktní ikony na jednom řádku (náhled / otevřít / pořadí)
     const actions = card.createDiv({ cls: "nlm-card-actions" });
-    const btnMerge = actions.createEl("button", { cls: "mod-cta nlm-btn-sm nlm-primary" + (busy ? " is-busy" : "") });
-    setIcon(btnMerge, busy ? "loader-2" : "play");
-    btnMerge.createSpan({ text: busy ? "Slučuje…" : "Sloučit" });
-    btnMerge.disabled = busy || !set.enabled;
-    btnMerge.addEventListener("click", async () => { await this.plugin.runSet(set, true); this.render(); });
-
-    const btnPreview = actions.createEl("button", { cls: "nlm-btn-sm" });
+    const btnPreview = actions.createEl("button", { cls: "clickable-icon nlm-card-action" });
     setIcon(btnPreview, "eye");
-    btnPreview.createSpan({ text: "Náhled" });
+    btnPreview.setAttribute("aria-label", "Náhled sloučení");
+    btnPreview.title = "Náhled sloučení";
     btnPreview.addEventListener("click", () => new PreviewModal(this.plugin.app, this.plugin, set).open());
 
-    const btnOpen = actions.createEl("button", { cls: "nlm-btn-sm" });
+    const btnOpen = actions.createEl("button", { cls: "clickable-icon nlm-card-action" });
     setIcon(btnOpen, "external-link");
-    btnOpen.createSpan({ text: "Otevřít" });
+    btnOpen.setAttribute("aria-label", "Otevřít výstupní soubor");
+    btnOpen.title = "Otevřít výstupní soubor";
     btnOpen.disabled = !out;
     btnOpen.addEventListener("click", () => this.plugin.openOutput(set));
 
-    const btnOrder = actions.createEl("button", { cls: "nlm-btn-sm" });
+    const btnOrder = actions.createEl("button", { cls: "clickable-icon nlm-card-action" });
     setIcon(btnOrder, "list-ordered");
-    btnOrder.createSpan({ text: "Pořadí…" });
+    btnOrder.setAttribute("aria-label", "Pořadí souborů");
+    btnOrder.title = "Pořadí souborů";
     btnOrder.disabled = !set.enabled;
     btnOrder.addEventListener("click", () => new OrderModal(this.plugin.app, this.plugin, set, () => {
       this.plugin.scheduleSet(set);
@@ -1703,11 +1736,11 @@ class MergeSettingTab extends PluginSettingTab {
 
     new Setting(card)
       .setName("Nadpis před poznámkou")
-      .setDesc("Před každou poznámkou vložit nadpis H1.")
+      .setDesc("Každá poznámka ve výstupu dostane jeden H1; další H1 uvnitř poznámky se posunou na H2, aby bylo poznat, kde jedna poznámka končí a druhá začíná.")
       .addDropdown((d) => d
-        .addOption("auto", "Název souboru, pokud poznámka nezačíná vlastním H1")
-        .addOption("always", "Vždy název souboru")
-        .addOption("none", "Žádný")
+        .addOption("auto", "První vlastní H1 poznámky (jinak název souboru); další H1 na H2")
+        .addOption("always", "Vždy název souboru jako H1; všechny H1 poznámky na H2")
+        .addOption("none", "Bez úprav nadpisů")
         .setValue(set.heading).onChange((v) => { set.heading = v; changed(); }));
 
     new Setting(card)

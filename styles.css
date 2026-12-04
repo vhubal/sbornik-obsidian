@@ -467,46 +467,76 @@
   white-space: nowrap;
 }
 
-/* akce: hlavní tlačítko a „Pořadí…“ přes celou šířku, mezi nimi dvojice */
+/* akce: tři kompaktní ikony na jednom řádku (náhled / otevřít / pořadí) */
 .nlm-card-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  margin-top: 10px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 8px;
 }
-.nlm-card-actions .nlm-primary,
-.nlm-card-actions button:last-child {
-  grid-column: 1 / -1;
+.nlm-card-action {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-s, 4px);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
-.nlm-btn-sm {
-  width: 100%;
-  min-width: 0;
-  font-size: var(--font-ui-smaller);
-  padding: 5px 8px;
-  height: auto;
-  line-height: 1.2;
+.nlm-card-action:hover:not(:disabled) {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.nlm-card-action svg {
+  width: 15px;
+  height: 15px;
+}
+.nlm-card-action:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
-/* ikony v tlačítkách */
-.nlm-sidebar-bar button,
-.nlm-card-actions button {
+/* tlačítko sloučit – kompaktní ikona v hlavičce karty, vpravo */
+.nlm-card-merge {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  margin-left: auto;
+  flex: 0 0 auto;
+  border-radius: var(--radius-s, 4px);
+  color: var(--interactive-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.nlm-card-merge:hover:not(:disabled) {
+  background: var(--interactive-accent-hover);
+  color: var(--text-on-accent);
+}
+.nlm-card-merge svg {
+  width: 14px;
+  height: 14px;
+}
+.nlm-card-merge:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.nlm-card-merge.is-busy svg {
+  animation: sbornik-spin 0.9s linear infinite;
+}
+
+/* ikony v tlačítkách panelu */
+.nlm-sidebar-bar button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
 }
-.nlm-sidebar-bar button svg,
-.nlm-card-actions button svg {
+.nlm-sidebar-bar button svg {
   width: 14px;
   height: 14px;
   flex: 0 0 auto;
-}
-.nlm-card-actions button:disabled svg {
-  opacity: 0.6;
-}
-.nlm-card-actions button.is-busy svg {
-  opacity: 1;
-  animation: sbornik-spin 0.9s linear infinite;
 }
 
 /* ──────────────────────────────────────────────────
@@ -691,7 +721,6 @@
     margin-right: 10px;
   }
 }
-
 /* ──────────────────────────────────────────────────
    Boční panel – scrollování a viditelný scrollbar
    ────────────────────────────────────────────────── */
