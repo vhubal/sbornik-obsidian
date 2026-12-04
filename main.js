@@ -874,27 +874,41 @@ module.exports = class SbornikPlugin extends Plugin {
       // na macOS/iCloud vrací getBasePath() cestu bez počátečního lomítka → doplnit
       const bp = basePath.startsWith("/") ? basePath : "/" + basePath;
       const dataPath = normalizePath(bp + "/.obsidian/plugins/sbornik/data.json");
-      // Záloha je mimo plugin složku (v .obsidian/), aby přežila reinstalaci pluginu přes BRAT.
+      // Záloha je mimo plugin složku (v .obsidian/), aby přežila reinstalaci pluginu přes BRAT
+      // a aby se nastavení synchronizovalo přes iCloud i mezi zařízeními (desktop ↔ mobil).
       const bakPath = normalizePath(bp + "/.obsidian/sbornik-settings-backup.json");
 
-      if (!data) {
-        // data.json chybí – zkus zálohu (mimo plugin složku), pak šablonu
+      const hasSets = data && Array.isArray(data.sets) && data.sets.length > 0;
+
+      if (!hasSets) {
+        // data.json chybí nebo má prázdné sady – zkus zálohu (mimo plugin složku), pak šablonu
         try {
           const bakContent = await this.app.vault.adapter.read(bakPath);
-          data = JSON.parse(bakContent);
-          // obnovit data.json ze zálohy
-          await this.app.vault.adapter.write(dataPath, bakContent);
+          const bakData = JSON.parse(bakContent);
+          if (bakData && Array.isArray(bakData.sets) && bakData.sets.length > 0) {
+            // záloha má sady – použij ji a obnoví i data.json
+            data = bakData;
+            await this.app.vault.adapter.write(dataPath, bakContent);
+            console.log("[Sborník] Nastavení obnoveno ze zálohy:", bakData.sets.length, "sad");
+          } else {
+            throw new Error("Záloha má prázdné sady");
+          }
         } catch (e) {
           try {
             const content = await this.app.vault.adapter.read(normalizePath(bp + "/.obsidian/plugins/sbornik/data.json.template"));
             data = JSON.parse(content);
             // zkopírovat do data.json, aby se nastavení zachránilo i po restartu
             await this.app.vault.adapter.write(dataPath, content);
+            console.log("[Sborník] Načtena šablona nastavení");
           } catch (e2) {
             data = {};
+            console.warn("[Sborník] Nelze načíst ani zálohu, ani šablonu:", e2.message);
           }
         }
+      } else {
+        console.log("[Sborník] Načteno", data.sets.length, "sad z data.json");
       }
+
       // udržovat zálohu nastavení mimo plugin složku (přežije smazání data.json při aktualizaci pluginu)
       try {
         const content = JSON.stringify(data, null, 2);
