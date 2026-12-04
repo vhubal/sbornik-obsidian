@@ -913,11 +913,15 @@ module.exports = class SbornikPlugin extends Plugin {
         console.log("[Sborník] Načteno", data.sets.length, "sad z data.json");
       }
 
-      // udržovat zálohu nastavení mimo plugin složku (přežije smazání data.json při aktualizaci pluginu)
-      try {
-        const content = JSON.stringify(data, null, 2);
-        await this.app.vault.adapter.write(bakPath, content);
-      } catch (e) { /* záloha není kritická */ }
+      // Udržovat zálohu nastavení mimo plugin složku (přežije smazání data.json při aktualizaci pluginu).
+      // Zapisovat ji jen když načtená data obsahují sady – jinak by prázdný stav přepsal dobrou zálohu
+      // (např. když iCloud ještě nestačil stáhnout data.json).
+      if (data && Array.isArray(data.sets) && data.sets.length) {
+        try {
+          const content = JSON.stringify(data, null, 2);
+          await this.app.vault.adapter.write(bakPath, content);
+        } catch (e) { /* záloha není kritická */ }
+      }
 
       this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
       this.settings.sets = (data.sets || []).map((s) => newSet(s));

@@ -131,7 +131,11 @@
 }
 
 .nlm-set-stats {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--font-ui-smaller);
   color: var(--text-faint);
   white-space: nowrap;
@@ -142,7 +146,10 @@
 }
 .nlm-set-del:hover { color: var(--text-error); }
 
-/* Obsidian Setting řádky uvnitř karty – jednotné vnitřní odsazení */
+/* Obsidian Setting řádky uvnitř karty – jednotné vnitřní odsazení, bez dvojitých linek */
+.nlm-set-card .setting-item {
+  border-top: none;
+}
 .nlm-set-card > .setting-item {
   padding-left: 14px;
   padding-right: 14px;
@@ -619,4 +626,24 @@
 @media (prefers-reduced-motion: reduce) {
   .sbornik-badge,
   .sbornik-badge svg { animation: none !important; }
+}
+
+/* Úzké okno / mobil – hlavička sady nesmí přetéct */
+@media (max-width: 520px) {
+  .nlm-set-head {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  .nlm-set-stats {
+    max-width: 35%;
+  }
+  .nlm-set-card > .setting-item,
+  .nlm-set-card .nlm-row {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .nlm-set-card .nlm-output-info {
+    margin-left: 10px;
+    margin-right: 10px;
+  }
 }
