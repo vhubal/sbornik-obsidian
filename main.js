@@ -867,16 +867,20 @@ module.exports = class SbornikPlugin extends Plugin {
   }
 
   // ---- nastavení ---------------------------------------------------------
+  /** Vault-relativní cesta do konfigurační složky (funguje na desktopu i mobilu). */
+  configPath(rel) {
+    const cfg = (this.app.vault.configDir || ".obsidian").replace(/^\/+|\/+$/g, "");
+    return normalizePath(cfg + "/" + rel);
+  }
+
   async loadSettings() {
     try {
       let data = await this.loadData();
-      const basePath = this.app.vault.adapter.getBasePath();
-      // na macOS/iCloud vrací getBasePath() cestu bez počátečního lomítka → doplnit
-      const bp = basePath.startsWith("/") ? basePath : "/" + basePath;
-      const dataPath = normalizePath(bp + "/.obsidian/plugins/sbornik/data.json");
-      // Záloha je mimo plugin složku (v .obsidian/), aby přežila reinstalaci pluginu přes BRAT
-      // a aby se nastavení synchronizovalo přes iCloud i mezi zařízeními (desktop ↔ mobil).
-      const bakPath = normalizePath(bp + "/.obsidian/sbornik-settings-backup.json");
+      // Vault-relativní cesty přes configDir fungují na desktopu i na mobilu.
+      // getBasePath() na mobilním adaptéru neexistuje a shodí celé načtení nastavení.
+      const dataPath = this.configPath("plugins/sbornik/data.json");
+      const bakPath = this.configPath("sbornik-settings-backup.json");
+      const tplPath = this.configPath("plugins/sbornik/data.json.template");
 
       const hasSets = data && Array.isArray(data.sets) && data.sets.length > 0;
 
@@ -895,7 +899,7 @@ module.exports = class SbornikPlugin extends Plugin {
           }
         } catch (e) {
           try {
-            const content = await this.app.vault.adapter.read(normalizePath(bp + "/.obsidian/plugins/sbornik/data.json.template"));
+            const content = await this.app.vault.adapter.read(tplPath);
             data = JSON.parse(content);
             // zkopírovat do data.json, aby se nastavení zachránilo i po restartu
             await this.app.vault.adapter.write(dataPath, content);
@@ -941,10 +945,7 @@ module.exports = class SbornikPlugin extends Plugin {
       console.warn("[Sborník] super.saveData selhalo:", e);
     }
     try {
-      const basePath = this.app.vault.adapter.getBasePath();
-      // na macOS/iCloud vrací getBasePath() cestu bez počátečního lomítka → doplnit
-      const bp = basePath.startsWith("/") ? basePath : "/" + basePath;
-      const bakPath = normalizePath(bp + "/.obsidian/sbornik-settings-backup.json");
+      const bakPath = this.configPath("sbornik-settings-backup.json");
       await this.app.vault.adapter.write(bakPath, JSON.stringify(data, null, 2));
     } catch (e) {
       console.warn("[Sborník] záloha nastavení selhala:", e);
@@ -1435,22 +1436,11 @@ class MergeSettingTab extends PluginSettingTab {
       .addButton((b) => b.setButtonText("Zálohovat nastavení")
         .setTooltip("Uloží aktuální konfiguraci do .obsidian/sbornik-settings-backup.json")
         .onClick(async () => {
-          const basePath = p.app.vault.adapter.getBasePath();
-          // na macOS/iCloud vrací getBasePath() cestu bez počátečního lomítka → doplnit
-          const bp = basePath.startsWith("/") ? basePath : "/" + basePath;
-          const dataPath = normalizePath(bp + "/.obsidian/plugins/sbornik/data.json");
-          const bakPath = normalizePath(bp + "/.obsidian/sbornik-settings-backup.json");
           try {
-            let content;
-            try {
-              content = await p.app.vault.adapter.read(dataPath);
-            } catch (e) {
-              // data.json neexistuje – zkusit načíst ze zálohy
-              content = await p.app.vault.adapter.read(bakPath);
-              // obnovit i data.json ze zálohy
-              await p.app.vault.adapter.write(dataPath, content);
-            }
-            await p.app.vault.adapter.write(bakPath, content);
+            // Zapíše aktuální stav z paměti. Nikdy nečte data.json, takže nemůže
+            // selhat na ENOENT, když soubor na mobilu ještě neexistuje.
+            const bakPath = p.configPath("sbornik-settings-backup.json");
+            await p.app.vault.adapter.write(bakPath, JSON.stringify(p.settings, null, 2));
             new Notice("Nastavení bylo zazálohováno.", 3000);
           } catch (e) {
             new Notice("Záloha selhala: " + e.message, 5000);
@@ -1460,15 +1450,20 @@ class MergeSettingTab extends PluginSettingTab {
       .addButton((b) => b.setButtonText("Obnovit ze zálohy")
         .setTooltip("Nahradí aktuální konfiguraci ze záložního souboru")
         .onClick(async () => {
-          const basePath = p.app.vault.adapter.getBasePath();
-          // na macOS/iCloud vrací getBasePath() cestu bez počátečního lomítka → doplnit
-          const bp = basePath.startsWith("/") ? basePath : "/" + basePath;
-          const bakPath = normalizePath(bp + "/.obsidian/sbornik-settings-backup.json");
-          const dataPath = normalizePath(bp + "/.obsidian/plugins/sbornik/data.json");
           try {
-            const content = await p.app.vault.adapter.read(bakPath);
-            await p.app.vault.adapter.write(dataPath, content);
-            new Notice("Nastavení obnoveno ze zálohy. Obnovte stránku nastavení.", 3000);
+            const bakPath = p.configPath("sbornik-settings-backup.json");
+            const raw = await p.app.vault.adapter.read(bakPath);
+            const parsed = JSON.parse(raw);
+            if (!parsed || !Array.isArray(parsed.sets) || !parsed.sets.length) {
+              new Notice("Záloha neobsahuje žádné sady.", 5000);
+              return;
+            }
+            p.settings = Object.assign({}, DEFAULT_SETTINGS, parsed);
+            p.settings.sets = parsed.sets.map((x) => newSet(x));
+            await p.saveData(p.settings);
+            this.refreshIfOpen();
+            if (p.sidebarView) p.sidebarView.render();
+            new Notice("Nastavení obnoveno ze zálohy (" + p.settings.sets.length + " sad).", 4000);
           } catch (e) {
             new Notice("Obnovení selhalo: " + e.message, 5000);
           }
@@ -1516,26 +1511,33 @@ class MergeSettingTab extends PluginSettingTab {
       if (p.sidebarView) p.sidebarView.render();
     });
 
-    // Název sady
-    const nameEl = head.createEl("span", { text: set.name, cls: "nlm-set-name" });
-    nameEl.title = set.name;
-
-    // Ikona stavu + počítadlo
-    const iconEl = head.createEl("span", { cls: "nlm-set-icon" });
-    iconEl.textContent = set.enabled ? "✓" : "○";
-    iconEl.style.color = set.enabled ? "var(--text-success, var(--color-green))" : "var(--text-faint)";
-    iconEl.style.fontSize = "11px";
-    iconEl.style.marginLeft = "8px";
+    // Název sady – přímo editovatelný v hlavičce karty
+    const nameEl = head.createEl("input", { type: "text", cls: "nlm-set-name" });
+    nameEl.value = set.name;
+    nameEl.setAttribute("aria-label", "Název sady");
+    const commitName = () => {
+      const v = nameEl.value.trim();
+      if (!v) { nameEl.value = set.name; return; }
+      if (v === set.name) return;
+      set.name = v;
+      p.requestSave();
+      if (p.sidebarView) p.sidebarView.render();
+    };
+    nameEl.addEventListener("change", commitName);
+    nameEl.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") { ev.preventDefault(); nameEl.blur(); }
+    });
 
     const statsEl = head.createEl("span", { cls: "nlm-set-stats" });
-    statsEl.textContent = set.sources.length + " zdroj" + (set.sources.length === 1 ? "" : "e") + (set.excludes.length ? " · " + set.excludes.length + " vyl." : "");
+    const n = set.sources.length;
+    const zdroje = n === 1 ? "1 zdroj" : (n >= 2 && n <= 4 ? n + " zdroje" : n + " zdrojů");
+    statsEl.textContent = zdroje + (set.excludes.length ? " · " + set.excludes.length + " vyl." : "");
 
-    // Smazat sadu
-    head.createEl("button", {
-      cls: "mod-warning",
-      text: "×",
-      title: "Smazat sadu „" + set.name + "“"
-    }).addEventListener("click", () => {
+    // Smazat sadu – ikonové tlačítko
+    const delBtn = head.createEl("button", { cls: "clickable-icon nlm-set-del" });
+    delBtn.setAttribute("aria-label", "Smazat sadu „" + set.name + "“");
+    setIcon(delBtn, "trash");
+    delBtn.addEventListener("click", () => {
       new ConfirmModal(p.app, "Smazat sadu „" + set.name + "“? Sloučený soubor zůstane na disku.", "Smazat", () => {
         p.settings.sets = p.settings.sets.filter((x) => x.id !== set.id);
         clearTimeout(p.timers.get(set.id));
