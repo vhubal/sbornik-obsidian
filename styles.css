@@ -691,3 +691,25 @@
     margin-right: 10px;
   }
 }
+
+/* ──────────────────────────────────────────────────
+   Boční panel – scrollování a viditelný scrollbar
+   ────────────────────────────────────────────────── */
+.workspace-leaf-content[data-type="sbornik-sidebar"] .sbornik-sidebar-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.workspace-leaf-content[data-type="sbornik-sidebar"] .sbornik-sidebar-content::-webkit-scrollbar {
+  width: 10px;
+}
+.workspace-leaf-content[data-type="sbornik-sidebar"] .sbornik-sidebar-content::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb-background, rgba(120, 120, 120, 0.45));
+  border-radius: 6px;
+}
+.workspace-leaf-content[data-type="sbornik-sidebar"] .sbornik-sidebar-content::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover-background, rgba(120, 120, 120, 0.7));
+}

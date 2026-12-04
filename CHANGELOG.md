@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.5] - 2026-12-04
+
+### Fixed
+- Boční panel Sborníku: vlastní scroll container (`flex: 1 1 auto; min-height: 0`) a trvale
+  viditelný scrollbar (`scrollbar-gutter: stable`), aby bylo vidět, že pod okrajem panelu
+  jsou další sady, a šlo do nich dojet kolečkem myši.
+
 ## [0.3.4] - 2026-12-03
 
 ### Added
