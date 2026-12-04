@@ -3,7 +3,7 @@
 const {
   Plugin, PluginSettingTab, Setting, Notice, Modal,
   FuzzySuggestModal, TFile, TFolder, Platform, normalizePath,
-  View, setIcon,
+  ItemView, setIcon,
 } = require("obsidian");
 
 const VIEW_TYPE = "sbornik-sidebar";
@@ -531,7 +531,7 @@ function stateIcon(parent, state) {
   return b;
 }
 
-class MergeSidebarView extends View {
+class MergeSidebarView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -539,14 +539,19 @@ class MergeSidebarView extends View {
 
   getViewType() { return VIEW_TYPE; }
   getDisplayText() { return VIEW_NAME; }
+  getIcon() { return "book-open"; }
 
   async onOpen() {
-    const { containerEl } = this;
+    // contentEl je scrollovatelná oblast panelu – containerEl obsahuje i hlavičku
+    // panelu, proto se obsah musí vkládat sem, jinak se seznam neposouvá.
+    const containerEl = this.contentEl;
     containerEl.empty();
+    containerEl.addClass("sbornik-sidebar-content");
 
     // Hlavička
     const header = containerEl.createDiv({ cls: "nlm-sidebar-header" });
-    header.createEl("h2", { text: VIEW_NAME });
+    const h2 = header.createEl("h2", { text: VIEW_NAME });
+    h2.createSpan({ text: "v" + this.plugin.manifest.version, cls: "sbornik-version" });
 
     // globální akce
     const bar = containerEl.createDiv({ cls: "nlm-sidebar-bar" });
@@ -601,7 +606,28 @@ class MergeSidebarView extends View {
     toggle.checked = set.enabled;
     toggle.setAttribute("title", set.enabled ? "Sada je zapnutá" : "Sada je vypnutá");
     toggle.addEventListener("change", () => { set.enabled = toggle.checked; this.plugin.requestSave(); this.render(); });
-    head.createEl("span", { text: set.name, cls: "nlm-card-name" });
+    // název sady – přímo editovatelný, aby šlo přejmenovat i z panelu
+    const nameInput = head.createEl("input", { type: "text", cls: "nlm-card-name" });
+    nameInput.value = set.name;
+    nameInput.setAttribute("aria-label", "Název sady");
+    nameInput.title = "Klikněte a přejmenujte sadu";
+    const commitName = () => {
+      const v = nameInput.value.trim();
+      if (!v) { nameInput.value = set.name; return; }
+      if (v === set.name) return;
+      set.name = v;
+      nameInput.value = v;
+      this.plugin.requestSave();
+      this.plugin.scheduleSet(set);
+      if (this.plugin.settingTab) this.plugin.settingTab.refreshIfOpen();
+    };
+    nameInput.addEventListener("change", commitName);
+    nameInput.addEventListener("blur", commitName);
+    nameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); nameInput.blur(); }
+      else if (e.key === "Escape") { nameInput.value = set.name; nameInput.blur(); }
+    });
+
     const count = rt && rt.count != null ? rt.count : null;
 
     // výstup – název souboru + zkrácená složka (bez RTL hacku)
@@ -1411,7 +1437,10 @@ class MergeSettingTab extends PluginSettingTab {
     const p = this.plugin;
     const s = p.settings;
     containerEl.empty();
+    containerEl.addClass("sbornik-settings");
     this.statusSettings.clear();
+
+    containerEl.createDiv({ cls: "sbornik-version-line", text: "Sborník v" + p.manifest.version });
 
     new Setting(containerEl)
       .setName("Prodleva po poslední změně")
@@ -1536,6 +1565,13 @@ class MergeSettingTab extends PluginSettingTab {
     const n = set.sources.length;
     const zdroje = n === 1 ? "1 zdroj" : (n >= 2 && n <= 4 ? n + " zdroje" : n + " zdrojů");
     statsEl.textContent = zdroje + (set.excludes.length ? " · " + set.excludes.length + " vyl." : "");
+
+    // Přejmenovat – ikona pro rychlý vstup do pole s názvem
+    const renameBtn = head.createEl("button", { cls: "clickable-icon nlm-set-rename" });
+    renameBtn.setAttribute("aria-label", "Přejmenovat sadu „" + set.name + "“");
+    renameBtn.title = "Přejmenovat sadu";
+    setIcon(renameBtn, "pencil");
+    renameBtn.addEventListener("click", () => { nameEl.focus(); nameEl.select(); });
 
     // Smazat sadu – ikonové tlačítko
     const delBtn = head.createEl("button", { cls: "clickable-icon nlm-set-del" });

@@ -61,24 +61,6 @@
       "yaml": "all",
       "heading": "auto",
       "separator": "hr"
-    },
-    {
-      "id": "j2axzhej",
-      "name": "Nová sada",
-      "enabled": true,
-      "sources": [
-        {
-          "type": "folder",
-          "path": "20 Areas/01 Studium/03 Maturitní výstupy/02 Český jazyk a literatura"
-        }
-      ],
-      "excludes": [],
-      "fileOrder": [],
-      "output": "20 Areas/01 Studium/03 Maturitní výstupy/02 Český jazyk a literatura/Nová sada.md",
-      "recursive": true,
-      "yaml": "all",
-      "heading": "auto",
-      "separator": "hr"
     }
   ]
 }
