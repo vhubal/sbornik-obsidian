@@ -807,6 +807,7 @@ module.exports = class SbornikPlugin extends Plugin {
     }));
 
     this.app.workspace.onLayoutReady(() => {
+      this.closeDuplicateSidebars();
       this.registerEvent(this.app.vault.on("modify", (f) => this.onFileEvent(f)));
       this.registerEvent(this.app.vault.on("create", (f) => this.onFileEvent(f)));
       this.registerEvent(this.app.vault.on("delete", (f) => this.onFileEvent(f)));
@@ -836,10 +837,22 @@ module.exports = class SbornikPlugin extends Plugin {
   }
 
   async openSidebar() {
+    // Pokud už panel existuje, jen ho odhalíme – nikdy neotevíráme duplicitní záložku.
+    const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE);
+    if (existing.length) {
+      this.app.workspace.revealLeaf(existing[0]);
+      return;
+    }
     // Open in right sidebar instead of creating a new tab
     const leaf = this.app.workspace.getRightLeaf(false);
     await leaf.setViewState({ type: VIEW_TYPE, active: true });
     this.app.workspace.revealLeaf(leaf);
+  }
+
+  /** Zavře všechny panely Sborníku kromě prvního (úklid duplicit po reloadu). */
+  closeDuplicateSidebars() {
+    const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE);
+    for (let i = 1; i < leaves.length; i++) leaves[i].detach();
   }
 
   // ---- indikátor ve file exploreru --------------------------------------
