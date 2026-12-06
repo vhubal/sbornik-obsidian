@@ -1449,7 +1449,13 @@ module.exports = class SbornikPlugin extends Plugin {
     const outputs = this.outputPaths();
     const sections = [];
     const yamlParts = [];
-    const files = this.resolveFiles(set, outputs);
+    let files = this.resolveFiles(set, outputs);
+    // ghost soubory: smazané mimo Obsidian (např. přes iCloud sync) mohou zůstat ve
+    // stromu složky – ověřit existenci na disku, jinak by se slučovaly mrtvé poznámky
+    const existsChecks = await Promise.all(files.map((f) =>
+      this.app.vault.adapter.exists(f.path).then((ok) => (ok ? f : null)).catch(() => f)
+    ));
+    files = existsChecks.filter(Boolean);
     for (const file of files) {
       const { yaml, cleaned } = await this.getParsed(file, set.yaml);
       if (set.yaml === "first") {
