@@ -208,27 +208,6 @@ function demoteExtraH1s(text, keepFirstH1) {
   }).join("\n");
 }
 
-/** Odstraní první nadpis dané úrovně (mimo kódové bloky). */
-function removeFirstHeading(text, marker) {
-  const lines = text.split("\n");
-  let fence = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const f = line.match(/^\s{0,3}(`{3,}|~{3,})/);
-    if (f) {
-      if (!fence) fence = { ch: f[1][0], len: f[1].length };
-      else if (f[1][0] === fence.ch && f[1].length >= fence.len && /^\s{0,3}[`~]+\s*$/.test(line)) fence = null;
-      continue;
-    }
-    if (fence) continue;
-    if (line.startsWith(marker + " ")) {
-      lines.splice(i, 1);
-      break;
-    }
-  }
-  return lines.join("\n");
-}
-
 /** Porovnání dvou hodnot z parseYamlSimple (skalár nebo seznam). */
 function yamlValueEqual(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -798,6 +777,10 @@ module.exports = class SbornikPlugin extends Plugin {
     this.settingTab = null;
     this.sidebarView = null;
     this.state = { sets: {} };
+    // detekce úprav od Linteru (viz _patchVaultWriters)
+    this._linterWriteMarks = new Map();
+    this._wrappedVault = [];
+    this._patchVaultWriters();
 
     await this.loadSettings();
 
@@ -882,7 +865,84 @@ module.exports = class SbornikPlugin extends Plugin {
     clearTimeout(this._saveTimer);
     clearTimeout(this._explorerFlushTimer);
     if (this._explorerObserver) { this._explorerObserver.disconnect(); this._explorerObserver = null; }
+    this._restoreVaultWriters();
     this.saveData(this.settings);
+  }
+
+  // ── detekce úprav od Linteru ──────────────────────────────────────────────
+  // Linter nevysílá žádnou veřejnou událost (viz issue platers/obsidian-linter#1215),
+  // zapisuje ale přes vault.process / vault.modify. Obsidian načítá pluginy přes
+  // require(<cesta k main.js>), takže stack volání obsahuje cestu pluginu – podle
+  // „obsidian-linter“ ve stacku poznáme, že zápis přišel od Linteru.
+  _patchVaultWriters() {
+    const wrap = (obj, key) => {
+      const orig = obj[key];
+      if (typeof orig !== "function" || orig.__sbornikWrapped) return;
+      const marks = this._linterWriteMarks;
+      const wrapped = function (...args) {
+        try {
+          const stack = new Error().stack || "";
+          if (stack.includes("obsidian-linter")) {
+            const a0 = args[0];
+            const p = a0 && a0.path ? a0.path : (typeof a0 === "string" ? a0 : null);
+            if (p) marks.set(normalizePath(p), Date.now());
+          }
+        } catch (e) { /* nikdy nesmí shodit zápis */ }
+        return orig.apply(this, args);
+      };
+      wrapped.__sbornikWrapped = true;
+      obj[key] = wrapped;
+      this._wrappedVault.push([obj, key, orig]);
+    };
+    wrap(this.app.vault, "process");
+    wrap(this.app.vault, "modify");
+  }
+
+  _restoreVaultWriters() {
+    for (const [obj, key, orig] of this._wrappedVault) {
+      try { obj[key] = orig; } catch (e) { /* ignore */ }
+    }
+    this._wrappedVault = [];
+  }
+
+  /** true, pokud poslední zápis do souboru přišel od Linteru (platí ~3 s).
+   *  Značka se při přečtení spotřebuje, aby jeden zápis Linteru neoznačil další. */
+  wasLinterWrite(path) {
+    const key = normalizePath(path || "");
+    const t = this._linterWriteMarks.get(key);
+    if (t == null) return false;
+    this._linterWriteMarks.delete(key);
+    return Date.now() - t <= 3000;
+  }
+
+  /** Pohltí aktuální YAML výstupního souboru do stavu jako „vygenerovanou“ –
+   *  používá se, když výstup změnil Linter (nebo jen formátování): taková změna
+   *  se pak nepočítá jako ruční úprava uživatele. */
+  async absorbOutputYaml(set, file) {
+    try {
+      const text = await this.app.vault.cachedRead(file);
+      const { yaml } = splitYaml(text);
+      if (!yaml.length) return;
+      const cur = "---\n" + yaml.join("\n") + "\n---\n";
+      if (!this.state.sets[set.id]) this.state.sets[set.id] = { yaml: cur };
+      else this.state.sets[set.id].yaml = cur;
+      await this.saveState();
+    } catch (e) { /* stav není kritický */ }
+  }
+
+  /** Formátování výstupu bez změny hodnot (např. Linter jen přeuspořádal řádky):
+   *  když se hodnoty rovnají naposledy vygenerovaným, pohlť je do stavu. */
+  async checkAbsorbFormatting(set, file) {
+    try {
+      const text = await this.app.vault.cachedRead(file);
+      const { yaml } = splitYaml(text);
+      if (!yaml.length) return;
+      const prev = this.state.sets[set.id] && this.state.sets[set.id].yaml;
+      if (!prev) return;
+      const a = JSON.stringify(parseYamlSimple(yaml));
+      const b = JSON.stringify(parseYamlSimple(splitYaml(prev).yaml));
+      if (a === b) await this.absorbOutputYaml(set, file);
+    } catch (e) { /* ignore */ }
   }
 
   /** Obsluhuje změny nastavení v data.json (iCloud, Google Drive sync). */
@@ -1175,16 +1235,27 @@ module.exports = class SbornikPlugin extends Plugin {
 
   onFileEvent(file) {
     if (!file) return;
-    if (!(file instanceof TFile)) {
+    const outputs = this.outputPaths();
+    const p = normalizePath(file.path || "");
+    if (file instanceof TFile) {
+      this.cache.delete(file.path);
+      const isLinter = this.wasLinterWrite(file.path);
       for (const set of this.settings.sets) {
-        if (set.enabled && this.overlaps(set, file.path)) this.scheduleSet(set);
+        if (!set.enabled) continue;
+        const out = normalizePath((set.output || "").trim());
+        if (out && p === out) {
+          // změna výstupního souboru nikdy nespustí sloučení; úpravu od Linteru
+          // (příp. jen formátování) pohlť do stavu, ať se nepočítá jako ruční
+          if (isLinter) this.absorbOutputYaml(set, file);
+          else this.checkAbsorbFormatting(set, file);
+          continue;
+        }
+        if (this.matches(set, file.path, outputs)) this.scheduleSet(set);
       }
       return;
     }
-    this.cache.delete(file.path);
-    const outputs = this.outputPaths();
     for (const set of this.settings.sets) {
-      if (set.enabled && this.matches(set, file.path, outputs)) this.scheduleSet(set);
+      if (set.enabled && this.overlaps(set, file.path)) this.scheduleSet(set);
     }
   }
 
@@ -1552,24 +1623,7 @@ class MergeSettingTab extends PluginSettingTab {
   refreshIfOpen() {
     if (!this.isOpen) return;
     const y = this.containerEl.scrollTop;
-
-    // Uložit stavy otevřených/zašablených sad před překreslením
-    const openStates = new Map();
-    for (const det of this.containerEl.querySelectorAll("details.nlm-set")) {
-      const nameEl = det.querySelector(".nlm-set-name");
-      if (nameEl) openStates.set(nameEl.textContent, det.open);
-    }
-
     this.display();
-
-    // Obnovit stavy sad po překreslení
-    for (const det of this.containerEl.querySelectorAll("details.nlm-set")) {
-      const nameEl = det.querySelector(".nlm-set-name");
-      if (nameEl && openStates.has(nameEl.textContent)) {
-        det.open = openStates.get(nameEl.textContent);
-      }
-    }
-
     this.containerEl.scrollTop = y;
   }
 

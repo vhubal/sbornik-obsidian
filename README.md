@@ -7,7 +7,9 @@ Sloučí vybrané složky a poznámky z vaultu do jednoho souboru, sjednotí YAM
 - **Slučuje** vybrané složky a poznámky do jednoho výstupního souboru (vždy s koncovkou `.md`)
 - **Sleduje změny** v reálném čase přes události vaultu, v klidu nezatěžuje počítač
 - **Sjednocuje YAML** – hlavičky nemaže, ale posbírá je ze všech poznámek, zbaví duplicit a složí do jedné společné hlavičky nahoru
-- **Jeden H1 na poznámku** – název souboru se stane H1, původní nadpisy se posunou o úroveň níž
+- **Jeden H1 na poznámku** – každá poznámka ve výstupu má právě jeden H1 (její název); další H1 uvnitř poznámky se posunou na H2, takže je poznat, kde jedna poznámka končí a druhá začíná
+- **Ruční úpravy YAML výstupu se zachovají** – při dalším sloučení se přepíšou jen klíče, které jsi ručně nezměnil, přidal nebo smazal
+- **Detekce úprav od Linteru** – zápisy Linteru do výstupního souboru se nepočítají jako ruční úpravy (Linter nevysílá žádnou událost; plugin pozná jeho zápisy podle cesty v zásobníku volání `vault.process`/`vault.modify`)
 - **Hlídá zacyklení** – výstupní soubor se nikdy neslučuje sám do sebe
 - **Ukazuje stav** – v panelu souborů, v bočním panelu i ve stavovém řádku
 
@@ -25,12 +27,12 @@ Sloučí vybrané složky a poznámky z vaultu do jednoho souboru, sjednotí YAM
 ## Záloha a obnova nastavení
 
 Nastavení (sady, cesty, volby) se ukládají do `data.json` v adresáři pluginu
-`/Users/vash/Library/Mobile Documents/iCloud~md~obsidian/Documents/Smaragd/.obsidian/plugins/sbornik/`.
+(`.obsidian/plugins/sbornik/`).
 
-- `data.json` je v `.gitignore` a **není součástí aktualizace** – aktualizace pluginu přes BRAT ho nechá být, ale pokud by byl smazán (ruční odstranění, reinstalace), plugin ho automaticky obnoví z `data.json.template` (výchozí sada MO-ŘMV) nebo z `data.json.bak` (poslední uložená konfigurace).
-- Záloha `data.json.bak` se zapisuje při každém uložení nastavení.
-- Pokud si chcete nastavení uchovat bezpečně i mimo plugin, zkopírujte si `data.json` (popř. `data.json.bak`) do bezpečné složky (např. `80 Machine/`).
-- Před velkou aktualizací pluginu doporučujeme ruční kopii `data.json` na bezpečné místo.
+- `data.json` je v `.gitignore` a **není součástí aktualizace** – BRAT ho při update nechá být. Když chybí nebo má prázdné sady, plugin ho obnoví z `.obsidian/sbornik-settings-backup.json`, případně z `data.json.template` (prázdná šablona).
+- **Záloha** `.obsidian/sbornik-settings-backup.json` leží mimo složku pluginu, zapisuje se při každém uložení a přežije reinstalaci přes BRAT; synchronizuje se přes iCloud mezi počítačem a mobilem. V nastavení jsou tlačítka **Zálohovat nastavení** / **Obnovit ze zálohy**.
+- **Stav „naposledy vygenerované YAML“** každé sady se ukládá do `.obsidian/sbornik-state.json` – podle něj plugin pozná, které klíče YAML výstupu jsi změnil ručně.
+- Před velkou aktualizací doporučujeme ruční kopii `data.json` na bezpečné místo.
 
 ## Instalace
 
@@ -114,6 +116,20 @@ Pravé tlačítko na složku nebo poznámku → **Sloučit: přidat do sady…**
 
 Prázdné klíče a vnořené seznamy (`nocite:` s odrážkami `- "@citace"`) parser zvládá.
 
+### Ruční úpravy YAML ve výstupním souboru
+
+Výstupní soubor můžeš otevřít a upravit jeho YAML hlavičku. Při dalším sloučení:
+
+- klíč, jehož hodnota se **liší** od naposledy vygenerované → bere se jako ruční úprava a **zachová se**
+- klíč, který jsi **přidal** → zachová se
+- klíč, který jsi **smazal** → nevrátí se
+- všechny ostatní klíče se seskupí a aktualizují ze zdrojových poznámek jako obvykle
+
+Tělo výstupního souboru se vždy přegeneruje ze zdrojů – ručně upravuj jen YAML hlavičku.
+Úpravy provedené **Linterem** se do stavu pohlcují automaticky (detekce přes zásobník volání),
+takže formátování od Linteru není bráno jako ruční změna. Pokud Linter mění hodnoty sémanticky,
+doporučujeme výstupní soubory v Linteru vyloučit.
+
 ## Pořadí souborů
 
 - **Přerovnat…** otevře seznam výsledných souborů
@@ -145,15 +161,11 @@ Tlačítko **Náhled** sestaví výstup v paměti a ukáže:
 
 ## Best practices a zdroje
 
-Pro další vývoj a údržbu viz studijní poznámka:
-`20 Areas/05 Samostudium/Obsidian plugin development - best practices a poznatky.md`
-
-Obsahuje:
-- Performance checklist (debounce, cache, MutationObserver, onLayoutReady)
-- YAML parser edge cases (skaláry vs seznamy, multiline, anchors)
-- Lifecycle management (`onload`, `onunload`, `onExternalSettingsChange`, `registerEvent`)
-- Obsidian API patterns (`cachedRead`, `normalizePath`, `setIcon`, `View`, `Modal`)
-- Testing: `test-merge.js` + `run.js` v `/private/var/folders/ll/l10l_8dx2wgfld1tnl9x10cw0000gn/T/opencode/`
+- Obsidian API: `Vault.process` místo read+modify, `cachedRead` pro čtení, `normalizePath` pro cesty, `ItemView.contentEl` pro scrollovatelný panel
+- Žádné smyčky: výstupní soubory jsou vyloučeny z `vault.on('modify')` a zápis se přeskočí, když je obsah stejný
+- Debounce přes `setTimeout` + vlastní cache podle mtime/size
+- Cesty řešit přes `vault.configDir` (funguje i na mobilu, kde `adapter.getBasePath()` neexistuje)
+- Testy lokálně mimo vault (stub `obsidian` API + jsdom), `node --check` před releasem
 
 ## Vývoj
 
@@ -180,4 +192,4 @@ Pro produkční vývoj doporučuji TypeScript + esbuild (viz [Obsidian Sample Pl
 
 ## Licence
 
-Lokální plugin pro vault Smaragd – osobní použití.
+Lokální komunitní plugin pro Obsidian (instalace přes BRAT).
