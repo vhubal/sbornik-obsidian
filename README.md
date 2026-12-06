@@ -36,24 +36,26 @@ Nastavení (sady, cesty, volby) se ukládají do `data.json` v adresáři plugin
 
 ## Instalace
 
-### Na počítači (PC / Mac)
+Plugin běží na počítači i mobilu (používá jen Vault API, žádné Node.js/Electron API), proto `isDesktopOnly: false`.
 
-1. Složka pluginu je `.obsidian/plugins/sbornik/`
-2. V Obsidianu: **Nastavení → Komunitní moduly** → povolit **Sborník**
-3. Sady se nastavují v **Nastavení → Sborník**
+### Přes BRAT (doporučeno – funguje na PC i mobilu)
 
-### Na mobilu (Obsidian mobile)
+1. Nainstalujte komunitní plugin **BRAT** (Beta Reviewers Auto-update Tester) z Community plugins.
+2. V BRATu: **Add beta plugin** → `vhubal/sbornik-obsidian`.
+3. BRAT stáhne nejnovější release (`main.js`, `styles.css`, `manifest.json`) a aktualizace dorazí automaticky.
 
-Plugin **není** v Community Centru, ale lze ho nainstalovat přes **BRAT** (Beta Reviewers Auto-update Tool):
+### Ručně
 
-1. Nahrajte složku pluginu (`main.js`, `styles.css`, `manifest.json`) na GitHub (např. soukromý repo `vasylhubal/sbornik-obsidian`)
-2. V Obsidianu na počítači i mobilu nainstalujte komunitní plugin **BRAT**
-3. V BRATu přidejte repo: `vasylhubal/sbornik-obsidian` (vaše uživatelské jméno / název repo)
-4. Na obou zařízeních restartujte Obsidian
+1. Stáhněte z [releases](https://github.com/vhubal/sbornik-obsidian/releases) soubory `main.js`, `styles.css`, `manifest.json`.
+2. Vytvořte `<vault>/.obsidian/plugins/sbornik/` a soubory do ní zkopírujte.
+3. V Obsidianu: **Nastavení → Komunitní moduly** → povolte **Sborník**.
 
-Plugin používá výhradně Obsidian Vault API – není závislý na Node.js a proto běží i na mobilu.
+### Požadavky
 
-**Pozor:** Výstupní soubor musí být cesta relativní k vaultu (např. `Sloučeno/Projekt.md`). Absolutní cesty mimo vault (např. `~/Google Drive/...`) nefungují na mobilu.
+- Obsidian 1.5.12+ (`minAppVersion`), otestováno na 1.16.
+- Sady se nastavují v **Nastavení → Sborník**.
+
+**Pozor:** Výstupní soubor musí být cesta relativní k vaultu (např. `Sloučeno/Projekt.md`). Absolutní cesty mimo vault (např. `~/Google Drive/...`) fungují jen na počítači.
 
 ## Použití
 
@@ -212,4 +214,4 @@ Pro produkční vývoj doporučuji TypeScript + esbuild (viz [Obsidian Sample Pl
 
 ## Licence
 
-Lokální komunitní plugin pro Obsidian (instalace přes BRAT).
+MIT License – viz [LICENSE](LICENSE).

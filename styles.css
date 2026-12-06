@@ -742,3 +742,6 @@
 .workspace-leaf-content[data-type="sbornik-sidebar"] .sbornik-sidebar-content::-webkit-scrollbar-thumb:hover {
   background-color: var(--scrollbar-thumb-hover-background, rgba(120, 120, 120, 0.7));
 }
+
+/* šířka inputu výstupní cesty v nastavení */
+.nlm-output-input { width: 55%; }

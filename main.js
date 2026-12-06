@@ -1670,7 +1670,7 @@ class MergeSettingTab extends PluginSettingTab {
     // ── záloha / obnovení nastavení ──
     const bakBox = containerEl.createDiv({ cls: "nlm-backup-box" });
     new Setting(bakBox)
-      .setName("Záloha nastavení")
+      .setName("Záloha a obnova")
       .setDesc("Uložená konfigurace se nachází mimo složku pluginu a přežije jeho reinstalaci přes BRAT.");
     bakBox.createEl("div", { cls: "nlm-backup-actions" }).createEl("div", { cls: "nlm-backup-btn-group" });
     const btnGrp = bakBox.querySelector(".nlm-backup-btn-group");
@@ -1840,7 +1840,7 @@ class MergeSettingTab extends PluginSettingTab {
     // --- výstupní soubor
     const outSet = new Setting(card)
       .setName("Výstupní soubor")
-      .setDesc("Cesta k výslednému souboru ve vaultu. Koncovka .md se doplní automaticky.");
+      .setDesc("Cesta k výstupnímu souboru ve vaultu; koncovka .md se doplní sama.");
     const outInfoEl = card.createDiv({ cls: "nlm-output-info" });
     function refreshOutputInfo() {
       outInfoEl.empty();
@@ -1868,7 +1868,7 @@ class MergeSettingTab extends PluginSettingTab {
         p.scheduleSet(set);
       });
       t.inputEl.addEventListener("blur", () => refreshOutputInfo());
-      t.inputEl.style.width = "55%";
+      t.inputEl.addClass("nlm-output-input");
     });
     outSet.addButton((b) => b.setButtonText("Vybrat složku").onClick(() => {
       p.pickPath("folder", (folderPath) => {
@@ -1904,7 +1904,7 @@ class MergeSettingTab extends PluginSettingTab {
     // --- volby
     new Setting(card)
       .setName("YAML hlavičky")
-      .setDesc("Posbírat YAML z poznámek a slepit do jedné. Ruční úpravy YAML ve výstupním souboru se zachovají (přepíšou se jen klíče, které jsi nezměnil). Pozor: tělo výstupu se vždy přegeneruje ze zdrojů – ručně upravuj jen YAML hlavičku. Linter přepisující výstupní soubor může být vnímán jako ruční úprava; výstup můžeš v Linteru vyloučit.")
+      .setDesc("Slepit YAML ze všech poznámek do jedné hlavičky. Ručně změněné klíče ve výstupu zůstanou zachovány; tělo se vždy přegeneruje ze zdrojů.")
       .addDropdown((d) => d
         .addOption("all", "Použít YAML z každé poznámky")
         .addOption("first", "Použít jen YAML z první poznámky")
@@ -1912,7 +1912,7 @@ class MergeSettingTab extends PluginSettingTab {
 
     new Setting(card)
       .setName("Nadpis před poznámkou")
-      .setDesc("Každá poznámka ve výstupu dostane jeden H1; další H1 uvnitř poznámky se posunou na H2, aby bylo poznat, kde jedna poznámka končí a druhá začíná.")
+      .setDesc("Každá poznámka dostane ve výstupu jeden H1; další H1 poznámky se posunou na H2.")
       .addDropdown((d) => d
         .addOption("auto", "První vlastní H1 poznámky (jinak název souboru); další H1 na H2")
         .addOption("always", "Vždy název souboru jako H1; všechny H1 poznámky na H2")
