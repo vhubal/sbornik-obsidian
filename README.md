@@ -175,6 +175,13 @@ V `tests/` jsou izolované testy logiky (bez běžícího Obsidianu):
 node tests/test-headings.js      # hierarchie nadpisů (jeden H1 na poznámku)
 node tests/test-yaml-override.js # ruční YAML úpravy ve výstupu
 node tests/test-linter-detect.js # detekce zápisů od Linteru (stack wrapper)
+
+UI test potřebuje `npm i jsdom` a stub API (uložený jako `tests/obsidian-stub.js`):
+
+```
+mkdir -p node_modules/obsidian && cp tests/obsidian-stub.js node_modules/obsidian/index.js
+NODE_PATH=$PWD/node_modules node tests/test-ui.js   # render nastavení + sidebaru, přejmenování
+```
 ```
 
 Testy si natáhnou funkce přímo ze `../main.js` a testují je na syntetických vstupech.
