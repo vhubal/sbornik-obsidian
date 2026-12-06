@@ -1842,7 +1842,7 @@ class MergeSettingTab extends PluginSettingTab {
     // --- volby
     new Setting(card)
       .setName("YAML hlavičky")
-      .setDesc("Posbírat YAML z poznámek a slepit do jedné. Ruční úpravy YAML ve výstupním souboru se při dalším sloučení zachovají – přepíšou se jen klíče, které jsi ručně nezměnil, přidal nebo smazal.")
+      .setDesc("Posbírat YAML z poznámek a slepit do jedné. Ruční úpravy YAML ve výstupním souboru se zachovají (přepíšou se jen klíče, které jsi nezměnil). Pozor: tělo výstupu se vždy přegeneruje ze zdrojů – ručně upravuj jen YAML hlavičku. Linter přepisující výstupní soubor může být vnímán jako ruční úprava; výstup můžeš v Linteru vyloučit.")
       .addDropdown((d) => d
         .addOption("all", "Použít YAML z každé poznámky")
         .addOption("first", "Použít jen YAML z první poznámky")
