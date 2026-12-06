@@ -167,6 +167,19 @@ Tlačítko **Náhled** sestaví výstup v paměti a ukáže:
 - Cesty řešit přes `vault.configDir` (funguje i na mobilu, kde `adapter.getBasePath()` neexistuje)
 - Testy lokálně mimo vault (stub `obsidian` API + jsdom), `node --check` před releasem
 
+## Testy
+
+V `tests/` jsou izolované testy logiky (bez běžícího Obsidianu):
+
+```
+node tests/test-headings.js      # hierarchie nadpisů (jeden H1 na poznámku)
+node tests/test-yaml-override.js # ruční YAML úpravy ve výstupu
+node tests/test-linter-detect.js # detekce zápisů od Linteru (stack wrapper)
+```
+
+Testy si natáhnou funkce přímo ze `../main.js` a testují je na syntetických vstupech.
+Před releasem vždy `node --check main.js`.
+
 ## Vývoj
 
 ## Řešení problémů
