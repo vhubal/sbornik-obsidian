@@ -1395,6 +1395,8 @@ module.exports = class SbornikPlugin extends Plugin {
       const found = [];
       const walk = (fd) => {
         for (const ch of fd.children) {
+          // pojistka proti zastaralým children po smazání (např. přes iCloud/sync): soubor musí opravdu existovat
+          if (!vault.getAbstractFileByPath(ch.path)) continue;
           if (ch instanceof TFile) { if (ch.extension === "md") found.push(ch); }
           else if (ch instanceof TFolder && set.recursive) walk(ch);
         }
