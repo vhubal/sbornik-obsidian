@@ -229,6 +229,61 @@ function removeFirstHeading(text, marker) {
   return lines.join("\n");
 }
 
+/** Porovnání dvou hodnot z parseYamlSimple (skalár nebo seznam). */
+function yamlValueEqual(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Serializuje objekt do YAML textu (--- … ---) podle daného pořadí klíčů. */
+function serializeYamlObj(obj, order) {
+  const out = ["---"];
+  const keys = Array.isArray(order) && order.length ? order : Object.keys(obj);
+  const seen = new Set();
+  const emit = (k) => {
+    if (seen.has(k) || !(k in obj)) return;
+    seen.add(k);
+    const v = obj[k];
+    if (Array.isArray(v)) {
+      out.push(k + ":");
+      for (const item of v) out.push("  - " + (needsQuote(item) ? JSON.stringify(item) : item));
+    } else {
+      out.push(k + ": " + String(v));
+    }
+  };
+  for (const k of keys) emit(k);
+  for (const k of Object.keys(obj)) emit(k);
+  out.push("---");
+  return out.join("\n") + "\n";
+}
+
+/** Aplikuje ruční úpravy YAML uživatele z existujícího výstupního souboru.
+ *  newYaml – nově vygenerovaná hlavička; oldYamlLines – řádky YAML z výstupu;
+ *  prevYaml – naposledy vygenerovaná hlavička (state). Klíč je „ruční“, když se jego
+ *  hodnota v výstupu liší od naposledy vygenerované (nebo klíč ve výstupu přibyl).
+ *  Ručně změněné/přidané klíče se zachovají; ručně smazané klíče se nevrátí.
+ *  Ostatní klíče se převezmou z nově vygenerované hlavičky. */
+function applyYamlOverrides(newYaml, oldYamlLines, prevYaml) {
+  const newObj = parseYamlSimple(splitYaml(newYaml).yaml);
+  const oldObj = parseYamlSimple(oldYamlLines);
+  const prevObj = prevYaml ? parseYamlSimple(splitYaml(prevYaml).yaml) : null;
+  const final = Object.assign({}, newObj);
+  const order = Object.keys(newObj);
+  // ručně smazané klíče (v prev, chybí v old) – neobnovovat
+  if (prevObj) {
+    for (const k of Object.keys(prevObj)) {
+      if (!(k in oldObj)) delete final[k];
+    }
+  }
+  for (const k of Object.keys(oldObj)) {
+    const manual = !prevObj ? !(k in newObj) : (!(k in prevObj) || !yamlValueEqual(oldObj[k], prevObj[k]));
+    if (manual) {
+      final[k] = oldObj[k];
+      if (!order.includes(k)) order.push(k);
+    }
+  }
+  return serializeYamlObj(final, order);
+}
+
 /** Úroveň prvního nadpisu v textu (1–6), nadpisy v kódových blocích se přeskakují. 0 = žádný nadpis. */
 function firstHeadingLevel(text) {
   const lines = text.split("\n");
@@ -742,6 +797,7 @@ module.exports = class SbornikPlugin extends Plugin {
     this._explorerFlushTimer = null;
     this.settingTab = null;
     this.sidebarView = null;
+    this.state = { sets: {} };
 
     await this.loadSettings();
 
@@ -1000,6 +1056,15 @@ module.exports = class SbornikPlugin extends Plugin {
       // zajistit .md koncovku u výstupu
       for (const set of this.settings.sets) {
         if (set.output && !isAbsolutePath(set.output)) set.output = ensureMd(set.output);
+      }
+      // stav „naposledy vygenerované YAML“ pro zachování ručních úprav ve výstupu
+      try {
+        const statePath = this.configPath("sbornik-state.json");
+        const raw = await this.app.vault.adapter.read(statePath);
+        const parsed = JSON.parse(raw);
+        this.state = (parsed && typeof parsed === "object" && parsed.sets) ? parsed : { sets: {} };
+      } catch (e) {
+        this.state = { sets: {} };
       }
     } catch (e) {
       // Kritická chyba při načítání nastavení – použít výchozí hodnoty, aby plugin mohl běžet
@@ -1324,14 +1389,50 @@ module.exports = class SbornikPlugin extends Plugin {
 
     const mergedYaml = mergeYamls(yamlParts);
     const outName = out.replace(/\.md$/i, "").split("/").pop();
-    const finalYaml = withTitle(mergedYaml, outName);
+    const generatedYaml = withTitle(mergedYaml, outName);
+    // zachovat ruční úpravy YAML ve výstupním souboru (viz applyYamlOverrides)
+    const finalYaml = await this.applyYamlOverrides(set, generatedYaml);
     const content = finalYaml + sections.join(SEPARATORS[set.separator] || SEPARATORS.hr) + (sections.length ? "\n" : "");
     return { out, content, count: sections.length, files, yaml: finalYaml };
   }
 
+  /** Přečte YAML z existujícího výstupního souboru a zachová ručně změněné klíče.
+   *  Stav „naposledy vygenerované YAML“ se drží v .obsidian/sbornik-state.json. */
+  async applyYamlOverrides(set, newYaml) {
+    try {
+      const out = (set.output || "").trim();
+      if (!out || isAbsolutePath(out)) return newYaml;
+      const f = this.app.vault.getAbstractFileByPath(normalizePath(out));
+      if (!(f instanceof TFile)) return newYaml;
+      const text = await this.app.vault.cachedRead(f);
+      const { yaml } = splitYaml(text);
+      if (!yaml.length) return newYaml;
+      const prev = this.state && this.state.sets && this.state.sets[set.id] ? this.state.sets[set.id].yaml : null;
+      return applyYamlOverrides(newYaml, yaml, prev);
+    } catch (e) {
+      console.warn("[Sborník] Zachování ruční YAML selhalo:", e);
+      return newYaml;
+    }
+  }
+
+  /** Zapamatuje si vygenerovanou YAML hlavičku sady (do .obsidian/sbornik-state.json). */
+  recordYamlState(setId, yaml) {
+    if (!this.state || !this.state.sets) this.state = { sets: {} };
+    this.state.sets[setId] = { yaml };
+    this.saveState();
+  }
+
+  async saveState() {
+    try {
+      const statePath = this.configPath("sbornik-state.json");
+      await this.app.vault.adapter.write(statePath, JSON.stringify(this.state || { sets: {} }, null, 2));
+    } catch (e) { /* stav není kritický */ }
+  }
+
   async doMerge(set) {
-    const { out, content, count } = await this.buildContent(set);
+    const { out, content, count, yaml } = await this.buildContent(set);
     const changed = isAbsolutePath(out) ? await this.writeAbsolute(out, content) : await this.writeVault(out, content);
+    if (yaml) this.recordYamlState(set.id, yaml);
     return { changed, count, bytes: new TextEncoder().encode(content).length };
   }
 
@@ -1741,7 +1842,7 @@ class MergeSettingTab extends PluginSettingTab {
     // --- volby
     new Setting(card)
       .setName("YAML hlavičky")
-      .setDesc("Posbírat YAML z poznámek a slepit do jedné.")
+      .setDesc("Posbírat YAML z poznámek a slepit do jedné. Ruční úpravy YAML ve výstupním souboru se při dalším sloučení zachovají – přepíšou se jen klíče, které jsi ručně nezměnil, přidal nebo smazal.")
       .addDropdown((d) => d
         .addOption("all", "Použít YAML z každé poznámky")
         .addOption("first", "Použít jen YAML z první poznámky")
