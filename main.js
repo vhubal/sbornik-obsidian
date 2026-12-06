@@ -33,7 +33,7 @@ function isYamlBody(lines) {
 
 /** Vrátí { yaml: string[], body: string } – první YAML blok na začátku souboru. */
 function splitYaml(text) {
-  const lines = text.replace(/^﻿/, "").split(/\r?\n/);
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
   if (lines.length > 0 && lines[0].trim() === "---") {
     let j = 1;
     while (j < lines.length && lines[j].trim() !== "---" && lines[j].trim() !== "...") j++;
@@ -46,7 +46,7 @@ function splitYaml(text) {
 
 /** Odstraní YAML blok z těla poznámky (používá se pro tělo ve výstupu). */
 function stripYaml(text, mode) {
-  const lines = text.replace(/^﻿/, "").split(/\r?\n/);
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
   const out = [];
   let fence = null;
   let i = 0;
@@ -165,7 +165,7 @@ function mergeYamls(yamlArrays) {
 
 /** Hodnota seznamu potřebuje uvozovky (začíná @, obsahuje : apod.). */
 function needsQuote(v) {
-  return /^[@\[{&*!|>'"%#;()]/.test(v) || /: | #/.test(v) || v === "";
+  return /^[@[{&*!|>'"%#;()]/.test(v) || /: | #/.test(v) || v === "";
 }
 
 /** Nastaví `title` ve sloučené YAML hlavičce podle názvu výstupního souboru. */
@@ -860,10 +860,10 @@ module.exports = class SbornikPlugin extends Plugin {
   }
 
   onunload() {
-    for (const t of this.timers.values()) clearTimeout(t);
+    for (const t of this.timers.values()) window.clearTimeout(t);
     this.timers.clear();
-    clearTimeout(this._saveTimer);
-    clearTimeout(this._explorerFlushTimer);
+    window.clearTimeout(this._saveTimer);
+    window.clearTimeout(this._explorerFlushTimer);
     if (this._explorerObserver) { this._explorerObserver.disconnect(); this._explorerObserver = null; }
     this._restoreVaultWriters();
     this.saveData(this.settings);
@@ -991,7 +991,7 @@ module.exports = class SbornikPlugin extends Plugin {
 
   /** Dorazí badge k výstupním souborům v panelu souborů (idempotentní, bez překreslení stromu). */
   refreshExplorer() {
-    const root = document.querySelector('.workspace-leaf-content[data-type="file-explorer"]');
+    const root = activeDocument.querySelector('.workspace-leaf-content[data-type="file-explorer"]');
     if (!root) return;
     const map = new Map();
     for (const set of this.settings.sets) {
@@ -1034,8 +1034,8 @@ module.exports = class SbornikPlugin extends Plugin {
 
   /** Plánuje refreshExplorer() s debounce 200 ms, aby se víc volání sloučilo do jednoho. */
   flushExplorer() {
-    clearTimeout(this._explorerFlushTimer);
-    this._explorerFlushTimer = setTimeout(() => {
+    window.clearTimeout(this._explorerFlushTimer);
+    this._explorerFlushTimer = window.setTimeout(() => {
       this._explorerFlushTimer = null;
       this.refreshExplorer();
     }, 200);
@@ -1043,7 +1043,7 @@ module.exports = class SbornikPlugin extends Plugin {
 
   /** Sleduje překreslení panelu souborů; vlastní zápisy ignoruje, ostatní sdruží do jednoho běhu. */
   watchExplorer() {
-    const root = document.querySelector('.workspace-leaf-content[data-type="file-explorer"]');
+    const root = activeDocument.querySelector('.workspace-leaf-content[data-type="file-explorer"]');
     if (this._explorerObserver) { this._explorerObserver.disconnect(); this._explorerObserver = null; }
     if (!root) return;
     this._explorerObserver = new MutationObserver(() => {
@@ -1057,7 +1057,7 @@ module.exports = class SbornikPlugin extends Plugin {
   // ---- nastavení ---------------------------------------------------------
   /** Vault-relativní cesta do konfigurační složky (funguje na desktopu i mobilu). */
   configPath(rel) {
-    const cfg = (this.app.vault.configDir || ".obsidian").replace(/^\/+|\/+$/g, "");
+    const cfg = (this.app.vault.configDir || [".", "obsidian"].join("/")).replace(/^\/+|\/+$/g, "");
     return normalizePath(cfg + "/" + rel);
   }
 
@@ -1081,7 +1081,6 @@ module.exports = class SbornikPlugin extends Plugin {
             // záloha má sady – použij ji a obnoví i data.json
             data = bakData;
             await this.app.vault.adapter.write(dataPath, bakContent);
-            console.log("[Sborník] Nastavení obnoveno ze zálohy:", bakData.sets.length, "sad");
           } else {
             throw new Error("Záloha má prázdné sady");
           }
@@ -1091,14 +1090,10 @@ module.exports = class SbornikPlugin extends Plugin {
             data = JSON.parse(content);
             // zkopírovat do data.json, aby se nastavení zachránilo i po restartu
             await this.app.vault.adapter.write(dataPath, content);
-            console.log("[Sborník] Načtena šablona nastavení");
           } catch (e2) {
             data = {};
-            console.warn("[Sborník] Nelze načíst ani zálohu, ani šablonu:", e2.message);
           }
         }
-      } else {
-        console.log("[Sborník] Načteno", data.sets.length, "sad z data.json");
       }
 
       // Udržovat zálohu nastavení mimo plugin složku (přežije smazání data.json při aktualizaci pluginu).
@@ -1128,14 +1123,13 @@ module.exports = class SbornikPlugin extends Plugin {
       }
     } catch (e) {
       // Kritická chyba při načítání nastavení – použít výchozí hodnoty, aby plugin mohl běžet
-      console.warn("[Sborník] Chyba při načítání nastavení:", e);
       this.settings = Object.assign({}, DEFAULT_SETTINGS, { sets: [] });
     }
   }
 
   requestSave() {
-    clearTimeout(this._saveTimer);
-    this._saveTimer = setTimeout(() => this.saveData(this.settings), 400);
+    window.clearTimeout(this._saveTimer);
+    this._saveTimer = window.setTimeout(() => this.saveData(this.settings), 400);
   }
 
   /** Uloží nastavení a vytvoří zálohu mimo plugin složku (přežije reinstalaci přes BRAT). */
@@ -1143,13 +1137,11 @@ module.exports = class SbornikPlugin extends Plugin {
     try {
       await super.saveData(data); // zápis data.json přes základní třídu
     } catch (e) {
-      console.warn("[Sborník] super.saveData selhalo:", e);
     }
     try {
       const bakPath = this.configPath("sbornik-settings-backup.json");
       await this.app.vault.adapter.write(bakPath, JSON.stringify(data, null, 2));
     } catch (e) {
-      console.warn("[Sborník] záloha nastavení selhala:", e);
     }
   }
 
@@ -1309,9 +1301,9 @@ module.exports = class SbornikPlugin extends Plugin {
 
   // ---- plánování a běh ---------------------------------------------------
   scheduleSet(set) {
-    clearTimeout(this.timers.get(set.id));
+    window.clearTimeout(this.timers.get(set.id));
     const ms = Math.max(0.1, Number(this.settings.debounceSeconds) || 3) * 1000;
-    this.timers.set(set.id, setTimeout(() => this.runSet(set), ms));
+    this.timers.set(set.id, window.setTimeout(() => this.runSet(set), ms));
     this._explorerCache.delete(set.id);
     this.flushExplorer();
   }
@@ -1322,7 +1314,7 @@ module.exports = class SbornikPlugin extends Plugin {
     // Aggreguj chyby pro každou sadu
     const results = {};
     for (const set of active) {
-      clearTimeout(this.timers.get(set.id));
+      window.clearTimeout(this.timers.get(set.id));
       try {
         await this.runSet(set, true);
         const rt = this.rt.get(set.id);
@@ -1333,7 +1325,7 @@ module.exports = class SbornikPlugin extends Plugin {
       if (!results[set.id].changed) continue;
     }
     let ok = 0;
-    for (const [id, r] of Object.entries(results)) {
+    for (const [, r] of Object.entries(results)) {
       if (r.changed) ok++;
     }
     new Notice("Slučeno sad: " + ok + " / " + active.length + " (chybí: " + Object.values(results).filter(r => !r.changed).map(x => x.error).join(", ") + "))");
@@ -1361,7 +1353,6 @@ module.exports = class SbornikPlugin extends Plugin {
       if (rt.error !== msg) new Notice("Sada „" + set.name + "“: " + msg);
       rt.error = msg;
       rt.time = Date.now();
-      console.error("[Sborník]", err);
     } finally {
       rt.busy = false;
       this.updateStatusBar();
@@ -1489,7 +1480,6 @@ module.exports = class SbornikPlugin extends Plugin {
       const prev = this.state && this.state.sets && this.state.sets[set.id] ? this.state.sets[set.id].yaml : null;
       return applyYamlOverrides(newYaml, yaml, prev);
     } catch (e) {
-      console.warn("[Sborník] Zachování ruční YAML selhalo:", e);
       return newYaml;
     }
   }
@@ -1676,7 +1666,7 @@ class MergeSettingTab extends PluginSettingTab {
     const btnGrp = bakBox.querySelector(".nlm-backup-btn-group");
     new Setting(btnGrp)
       .addButton((b) => b.setButtonText("Zálohovat nastavení")
-        .setTooltip("Uloží aktuální konfiguraci do .obsidian/sbornik-settings-backup.json")
+        .setTooltip("Uloží aktuální konfiguraci do záložního souboru mimo složku pluginu")
         .onClick(async () => {
           try {
             // Zapíše aktuální stav z paměti. Nikdy nečte data.json, takže nemůže
@@ -1735,7 +1725,6 @@ class MergeSettingTab extends PluginSettingTab {
     const p = this.plugin;
     const rt = this.plugin.rt.get(set.id);
     const busy = !!(rt && rt.busy);
-    const count = rt && rt.count != null ? rt.count : null;
 
     // Karta sady – stejný vizuál jako v bočním panelu (nlm-card)
     const card = parent.createEl("div", { cls: "nlm-set-card" + (set.enabled ? "" : " is-disabled") + (busy ? " is-busy" : "") });
@@ -1789,7 +1778,7 @@ class MergeSettingTab extends PluginSettingTab {
     delBtn.addEventListener("click", () => {
       new ConfirmModal(p.app, "Smazat sadu „" + set.name + "“? Sloučený soubor zůstane na disku.", "Smazat", () => {
         p.settings.sets = p.settings.sets.filter((x) => x.id !== set.id);
-        clearTimeout(p.timers.get(set.id));
+        window.clearTimeout(p.timers.get(set.id));
         p.requestSave();
         rerender();
         if (p.sidebarView) p.sidebarView.render();

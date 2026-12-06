@@ -3,7 +3,8 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
+      - '[0-9]*'   # tag přesně podle manifest version (bez v)
+      - 'v*'       # zpětná kompatibilita pro BRAT
 
 permissions:
   contents: write
@@ -17,20 +18,26 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Verify syntax
-        run: node --check main.js
-      - name: Create release archive
+      - name: Kontrola – tag musí odpovídat verzi v manifestu
         run: |
-          mkdir -p dist
-          cp main.js styles.css manifest.json README.md data.json.template dist/
-          # data.json is generated from template at install time (user settings)
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          MANIFEST_VER="$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")"
+          if [ "$VER" != "$MANIFEST_VER" ]; then
+            echo "Tag $TAG neodpovídá manifest version $MANIFEST_VER" >&2
+            exit 1
+          fi
+      - name: Install dependencies
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Verify syntax
+        run: node --check dist/main.js
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/main.js
-            dist/styles.css
-            dist/manifest.json
-            dist/README.md
-            dist/data.json.template
+            manifest.json
+            styles.css
           generate_release_notes: true

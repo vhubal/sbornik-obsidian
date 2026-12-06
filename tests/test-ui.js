@@ -7,6 +7,7 @@ global.HTMLElement = dom.window.HTMLElement;
 global.Element = dom.window.Element;
 global.Node = dom.window.Node;
 global.Event = dom.window.Event;
+global.activeDocument = dom.window.document;
 
 const MAIN = "/Users/vash/Library/Mobile Documents/iCloud~md~obsidian/Documents/Smaragd/.obsidian/plugins/sbornik/main.js";
 const { TFile, TFolder } = require("obsidian");

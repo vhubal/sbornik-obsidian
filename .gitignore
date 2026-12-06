@@ -1,29 +1,4 @@
-# Uživatelská nastavení (nepatří do repo)
+node_modules/
+dist/
 data.json
 data.json.bak
-
-# macOS
-.DS_Store
-.AppleDouble
-.LSOverride
-
-# Thumbnails
-._*
-
-# Obsidian vault metadata
-.obsidian/workspace.json
-.obsidian/plugins/*/workspace.json
-
-# Node modules
-node_modules/
-npm-debug.log*
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# Temporary
-*.tmp
-*.log
